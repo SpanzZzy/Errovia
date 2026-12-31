@@ -7,7 +7,7 @@ const STORAGE_KEY = "oncall_copilot_state_v1";
 const THEME_KEY = "errovia_theme_v3";
 const TIP_KEY = "errovia_hide_tip_v1";
 const TOUR_KEY = "errovia_tour_done_v1";
-const POLL_INTERVAL_MS = 5000;
+const POLL_INTERVAL_MS = 15000;
 const API_TIMEOUT_MS = 18000;
 const TTS_TIMEOUT_MS = 12000;
 const MAX_RECORD_MS = 30000;
@@ -160,6 +160,7 @@ const state = {
   activeMimeType: "audio/webm",
   spaceHeld: false,
   seenIds: new Set(),
+  serverIds: new Set(),
   lastSyncedAt: null,
   pollTimerId: null,
   syncClockTimerId: null,
@@ -456,14 +457,28 @@ function getSelectedIncident() {
   return state.incidents.find((item) => item.incident_id === state.selectedId) || null;
 }
 
-function upsertIncidentLocal(incoming) {
+function upsertIncidentLocal(incoming, { fromServer = false } = {}) {
   const inc = normalizeIncident(incoming);
   if (!inc) return null;
+  if (fromServer) state.serverIds.add(inc.incident_id);
   const idx = state.incidents.findIndex((i) => i.incident_id === inc.incident_id);
-  if (idx === -1) state.incidents.unshift(inc);
-  else state.incidents[idx] = { ...state.incidents[idx], ...inc };
+  if (idx === -1) {
+    state.incidents.unshift(inc);
+  } else {
+    const prev = state.incidents[idx];
+    state.incidents[idx] = {
+      ...prev,
+      ...inc,
+      // Preserve draft/notification metadata if a subsequent poll omits it.
+      pr_url: inc.pr_url || prev.pr_url,
+      pr_number: inc.pr_number ?? prev.pr_number,
+      branch_name: inc.branch_name || prev.branch_name,
+      team_notified: Boolean(inc.team_notified || prev.team_notified),
+      notify_channel: inc.notify_channel || prev.notify_channel,
+    };
+  }
   saveState();
-  return inc;
+  return state.incidents[idx === -1 ? 0 : idx];
 }
 
 /* ---------- Navigation ---------- */
@@ -548,7 +563,7 @@ function setStorageBadge(mode) {
   state.storageMode = mode;
   const isLive = mode === "github_issues" || mode === "github-issues" || mode === "github";
   const selected = getSelectedIncident();
-  const showingLocalStub = Boolean(selected && selected.incident_id === SAMPLE_CRASHES.payment.preview.incident_id);
+  const showingLocalStub = Boolean(selected && !state.serverIds.has(selected.incident_id));
   dom.storagePill.textContent = showingLocalStub
     ? "Local preview"
     : isLive
@@ -732,7 +747,7 @@ async function pollIncidents({ manual = false } = {}) {
         state.seenIds.add(inc.incident_id);
         if (!newest) newest = inc;
       }
-      upsertIncidentLocal(inc);
+      upsertIncidentLocal(inc, { fromServer: true });
     }
 
     // Drop the initial local preview stub once real server incidents exist.
@@ -852,7 +867,8 @@ async function draftPr({ action = "draft_pr", notifyTeam = true } = {}) {
       branch_name: data.branch_name ?? inc.branch_name,
       team_notified: Boolean(data.team_notified),
       notify_channel: data.notify_channel || inc.notify_channel,
-    });
+    }, { fromServer: true });
+    setStorageBadge(state.storageMode);
     renderAll();
     showToast(
       action === "notify_only"
