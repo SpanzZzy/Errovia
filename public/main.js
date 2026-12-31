@@ -1,17 +1,23 @@
 /* ==========================================================================
-   On-Call Co-Pilot — Frontend Dashboard Logic (Plain ES Module)
-   Branch: frontend.ui (Person A — zero build step, relative /api/* only)
-   Team branches: frontend.ui (A) | backend.api (B) | voice-engine (C)
+   Errovia — White Default + Dark Theme + 4-Color ASCII Backdrop + Guide
+   Plain ES module, zero build step, relative /api/* routes only.
    ========================================================================== */
 
 const STORAGE_KEY = "oncall_copilot_state_v1";
+const THEME_KEY = "errovia_theme_v3";
+const TIP_KEY = "errovia_hide_tip_v1";
+const TOUR_KEY = "errovia_tour_done_v1";
 const POLL_INTERVAL_MS = 5000;
 const API_TIMEOUT_MS = 18000;
 const TTS_TIMEOUT_MS = 12000;
 const MAX_RECORD_MS = 30000;
 const MIN_RECORD_MS = 300;
-const MAX_AUDIO_BASE64_BYTES = 4 * 1024 * 1024; // Stay safely under Vercel 4.5 MB limit
-const DEFAULT_TTS_VOICE = "Shivani"; // Gnani Timbre v3.0 locked voice
+const MAX_AUDIO_BASE64_BYTES = 4 * 1024 * 1024;
+const DEFAULT_TTS_VOICE = "Shivani";
+// Soft muted 4-hue whisper for subtle ASCII shading
+const ACCENT_COLORS_LIGHT = ["#4F7CAC", "#D46A5E", "#C99A49", "#4E8E6E"];
+const ACCENT_COLORS_DARK = ["#6BA3D6", "#E87A6D", "#E4B65E", "#5FB88A"];
+
 const DEFAULT_KEYTERMS = [
   "PR",
   "pull request",
@@ -20,23 +26,12 @@ const DEFAULT_KEYTERMS = [
   "payment.js",
   "orders.js",
   "applyCoupon",
-  "createOrder",
+  "getUserById",
   "Hinglish",
   "explain fix",
   "dismiss",
 ];
-const PIPELINE_STAGES = [
-  "trace_received",
-  "analysing_commit",
-  "listening",
-  "drafting_pr",
-  "speaking",
-];
 
-/**
- * Sample stack traces aligned with demo-shop-victim (src/payment.js:42 & src/orders.js:27).
- * Used both for quick-fill buttons and as local preview data when /api/incidents is offline.
- */
 const SAMPLE_CRASHES = {
   payment: {
     service: "demo-shop-victim",
@@ -59,9 +54,9 @@ const SAMPLE_CRASHES = {
       line_number: 42,
       commit_sha: "a1b2c3d",
       root_cause:
-        "applyCoupon() calls coupon.trim().toUpperCase() without guarding against null or undefined when no promo code is provided.",
+        "A customer checked out without a promo code, and the app tried to read an empty coupon. Adding a quick empty-check prevents the crash.",
       spoken_alert:
-        "Checkout crashed at payment.js line 42. Null coupon caused a 500 error. Ready to draft a PR.",
+        "Checkout crashed because a coupon was empty. I can prepare a safe fix now.",
       unified_diff: [
         "--- a/src/payment.js",
         "+++ b/src/payment.js",
@@ -110,9 +105,9 @@ const SAMPLE_CRASHES = {
       line_number: 27,
       commit_sha: "d4e5f6a",
       root_cause:
-        "getUserById(userId) is async, but orders.js:27 omits await, leaving user.email undefined.",
+        "The order email tried to read the customer's address before it finished loading. Waiting for it fixes the crash.",
       spoken_alert:
-        "Order emails crashed at orders.js line 27. Missing await on getUserById left user.email undefined.",
+        "Order emails crashed because the customer email had not finished loading yet.",
       unified_diff: [
         "--- a/src/orders.js",
         "+++ b/src/orders.js",
@@ -139,20 +134,21 @@ const SAMPLE_CRASHES = {
   },
 };
 
-/* ---------- Application State ---------- */
+/* ---------- State ---------- */
 
 const state = {
+  page: "home",
+  theme: "light",
   incidents: [],
   selectedId: null,
-  filter: "all",
   storageMode: "syncing",
   apiAvailable: null,
   languageHint: "en-IN",
+  useKeyterms: true,
   isArmed: false,
   isRecording: false,
   isBusy: false,
   lastSpokenText: "",
-  lastSpokenLang: "en-IN",
   currentAudioUrl: null,
   audioCtx: null,
   mediaRecorder: null,
@@ -164,72 +160,238 @@ const state = {
   activeMimeType: "audio/webm",
   spaceHeld: false,
   seenIds: new Set(),
+  lastSyncedAt: null,
   pollTimerId: null,
+  syncClockTimerId: null,
   isPolling: false,
 };
 
-/* ---------- Cached DOM References ---------- */
+/* ---------- DOM Cache ---------- */
 
 const dom = {
-  storagePill: document.getElementById("storage-pill"),
-  statusPills: Array.from(document.querySelectorAll(".status-pill")),
-  incidentCount: document.getElementById("incident-count"),
+  pages: {
+    home: document.getElementById("page-home"),
+    workspace: document.getElementById("page-workspace"),
+    guide: document.getElementById("page-guide"),
+  },
+  pageTargets: Array.from(document.querySelectorAll("[data-page-target]")),
+  navItems: Array.from(document.querySelectorAll(".nav-item[data-page-target]")),
+  navOpenCount: document.getElementById("nav-open-count"),
+  btnThemeToggle: document.getElementById("btn-theme-toggle"),
+  themeIcon: document.getElementById("theme-icon"),
+  asciiCanvas: document.getElementById("ascii-canvas"),
+
+  onboardingTip: document.getElementById("onboarding-tip"),
+  btnHideTip: document.getElementById("btn-hide-tip"),
   incidentFeed: document.getElementById("incident-feed"),
-  filterTabs: Array.from(document.querySelectorAll(".filter-tab")),
+  btnArmMode: document.getElementById("btn-arm-mode"),
+  armLabel: document.getElementById("arm-label"),
+  btnTogglePaste: document.getElementById("btn-toggle-paste"),
+  pasteDrawer: document.getElementById("paste-drawer"),
+  btnClosePaste: document.getElementById("btn-close-paste"),
   btnRefresh: document.getElementById("btn-refresh"),
+  lastSyncedText: document.getElementById("last-synced-text"),
+
+  pasteForm: document.getElementById("paste-form"),
+  inputTrace: document.getElementById("input-trace"),
+  inputError: document.getElementById("input-error"),
+  inputService: document.getElementById("input-service"),
+  inputCommit: document.getElementById("input-commit"),
+  btnSamplePayment: document.getElementById("btn-sample-payment"),
+  btnSampleOrders: document.getElementById("btn-sample-orders"),
+  btnSubmitTrace: document.getElementById("btn-submit-trace"),
+  btnClearTrace: document.getElementById("btn-clear-trace"),
 
   detailEmpty: document.getElementById("detail-empty"),
   detailContent: document.getElementById("detail-content"),
-  detailSeverity: document.getElementById("detail-severity"),
+  detailNumber: document.getElementById("detail-number"),
   detailStatus: document.getElementById("detail-status"),
   detailOccurrences: document.getElementById("detail-occurrences"),
-  detailDuplicate: document.getElementById("detail-duplicate"),
+  storagePill: document.getElementById("storage-pill"),
+  detailFriendlyTitle: document.getElementById("detail-friendly-title"),
   detailLocation: document.getElementById("detail-location"),
   detailService: document.getElementById("detail-service"),
-  detailCommit: document.getElementById("detail-commit"),
-  detailId: document.getElementById("detail-id"),
   detailRootCause: document.getElementById("detail-root-cause"),
-  diffFilename: document.getElementById("diff-filename"),
-  diffViewer: document.getElementById("diff-viewer"),
-  btnCopyDiff: document.getElementById("btn-copy-diff"),
+
   btnDraftPr: document.getElementById("btn-draft-pr"),
   detailPrLink: document.getElementById("detail-pr-link"),
-  detailTeamPing: document.getElementById("detail-team-ping"),
-
-  pasteForm: document.getElementById("paste-form"),
-  inputService: document.getElementById("input-service"),
-  inputCommit: document.getElementById("input-commit"),
-  inputError: document.getElementById("input-error"),
-  inputTrace: document.getElementById("input-trace"),
-  btnSubmitTrace: document.getElementById("btn-submit-trace"),
-  btnClearTrace: document.getElementById("btn-clear-trace"),
-  btnSamplePayment: document.getElementById("btn-sample-payment"),
-  btnSampleOrders: document.getElementById("btn-sample-orders"),
-
-  btnArmMode: document.getElementById("btn-arm-mode"),
-  armLabel: document.getElementById("arm-label"),
-  voiceOrb: document.getElementById("voice-orb"),
-  ttsProviderBadge: document.getElementById("tts-provider-badge"),
-  briefingText: document.getElementById("briefing-text"),
-  btnReplayAudio: document.getElementById("btn-replay-audio"),
-  btnStopAudio: document.getElementById("btn-stop-audio"),
-  ttsAudio: document.getElementById("tts-audio"),
-
-  langButtons: Array.from(document.querySelectorAll(".lang-btn")),
   btnPtt: document.getElementById("btn-ptt"),
   pttTitle: document.getElementById("ptt-title"),
   pttTimer: document.getElementById("ptt-timer"),
+  langButtons: Array.from(document.querySelectorAll(".lang-btn")),
+
+  voiceFeedback: document.getElementById("voice-feedback"),
   intentBadge: document.getElementById("intent-badge"),
+  sttProviderBadge: document.getElementById("stt-provider-badge"),
   transcriptText: document.getElementById("transcript-text"),
 
-  chipDraftNotify: document.getElementById("chip-draft-notify"),
+  detailPrMeta: document.getElementById("detail-pr-meta"),
+  detailTeamPing: document.getElementById("detail-team-ping"),
+  detailBranchWrap: document.getElementById("detail-branch-wrap"),
+  detailBranchName: document.getElementById("detail-branch-name"),
+  detailChannelWrap: document.getElementById("detail-channel-wrap"),
+  detailChannelName: document.getElementById("detail-channel-name"),
+  detailAlertState: document.getElementById("detail-alert-state"),
+
+  btnReplayAudio: document.getElementById("btn-replay-audio"),
+  btnStopAudio: document.getElementById("btn-stop-audio"),
   chipExplain: document.getElementById("chip-explain"),
+  btnNotifyOnly: document.getElementById("btn-notify-only"),
   chipDismiss: document.getElementById("chip-dismiss"),
 
+  diffFilename: document.getElementById("diff-filename"),
+  diffViewer: document.getElementById("diff-viewer"),
+  btnCopyDiff: document.getElementById("btn-copy-diff"),
+  detailCommit: document.getElementById("detail-commit"),
+  detailId: document.getElementById("detail-id"),
+
+  connBadge: document.getElementById("conn-badge"),
+  btnTryCheckout: document.getElementById("btn-try-checkout"),
+  btnKeytermsToggle: document.getElementById("btn-keyterms-toggle"),
+
+  btnHeroOpen: document.getElementById("btn-hero-open"),
+  btnStartTour: document.getElementById("btn-start-tour"),
+  btnGuideTour: document.getElementById("btn-guide-tour"),
+  tourOverlay: document.getElementById("tour-overlay"),
+  tourSpotlight: document.getElementById("tour-spotlight"),
+  tourCard: document.getElementById("tour-card"),
+  tourStepLabel: document.getElementById("tour-step-label"),
+  tourTitle: document.getElementById("tour-title"),
+  tourBody: document.getElementById("tour-body"),
+  tourDots: document.getElementById("tour-dots"),
+  btnTourSkip: document.getElementById("btn-tour-skip"),
+  btnTourBack: document.getElementById("btn-tour-back"),
+  btnTourNext: document.getElementById("btn-tour-next"),
+
+  ttsAudio: document.getElementById("tts-audio"),
   toastContainer: document.getElementById("toast-container"),
 };
 
-/* ---------- Utility & Normalization Helpers ---------- */
+/* ---------- Theme (White Default + Rich Dark Toggle) ---------- */
+
+function applyTheme(theme) {
+  state.theme = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = state.theme;
+  dom.themeIcon.textContent = state.theme === "light" ? "☾" : "☀";
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", state.theme === "light" ? "#FCFCFD" : "#0D1016");
+  try {
+    localStorage.setItem(THEME_KEY, state.theme);
+  } catch {}
+}
+
+/* ---------- Lightweight Interactive ASCII Backdrop (Image-Effect Style) ---------- */
+
+function startAsciiBackdrop() {
+  const canvas = dom.asciiCanvas;
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const GLYPHS = " .:-=+*#%@";
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  const pointer = { x: -999, y: -999 };
+  let w = 0;
+  let h = 0;
+  let step = 16;
+  let lastDraw = 0;
+  let rafId = null;
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    w = Math.max(1, Math.floor(rect.width));
+    h = Math.max(1, Math.floor(rect.height));
+    step = w < 640 ? 18 : 16;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = `600 ${step - 2}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+  }
+
+  function drawFrame(t) {
+    ctx.clearRect(0, 0, w, h);
+    const cols = Math.ceil(w / step);
+    const rows = Math.ceil(h / step);
+    const cx = w * 0.5;
+    const cy = h * 0.46;
+    const maxR = Math.min(w, h) * 0.56;
+
+    for (let r = 0; r < rows; r += 1) {
+      const y = r * step + step * 0.5;
+      for (let c = 0; c < cols; c += 1) {
+        const x = c * step + step * 0.5;
+        const dx = x - cx;
+        const dy = y - cy;
+        const dist = Math.hypot(dx, dy);
+        const norm = dist / (maxR || 1);
+
+        // Soft undulating orbital ring + center field
+        const wave =
+          Math.sin(norm * 6.4 - t * 1.4) * 0.36 +
+          Math.cos((x / w) * 5.2 + t * 0.8) * 0.18 +
+          Math.max(0, 1 - norm * 0.92) * 0.55;
+
+        // Subtle interactive cursor ripple
+        const pDist = Math.hypot(x - pointer.x, y - pointer.y);
+        const ripple = pDist < 120 ? (1 - pDist / 120) * 0.48 : 0;
+
+        const val = Math.max(0, Math.min(1, wave + ripple));
+        const idx = Math.floor(val * (GLYPHS.length - 1));
+        if (idx <= 1) continue;
+
+        // Subtle monochrome base with a gentle whisper of muted color on highlights
+        const isDark = state.theme === "dark";
+        const palette = isDark ? ACCENT_COLORS_DARK : ACCENT_COLORS_LIGHT;
+        if (idx >= 5 && ripple > 0.08) {
+          const angle = (Math.atan2(dy, dx) + Math.PI) / (Math.PI * 2);
+          ctx.fillStyle = palette[Math.floor((angle * 4 + t * 0.06) % 4)];
+        } else if (idx >= 6) {
+          const angle = (Math.atan2(dy, dx) + Math.PI) / (Math.PI * 2);
+          ctx.fillStyle = palette[Math.floor((angle * 4 + t * 0.05) % 4)];
+        } else {
+          ctx.fillStyle = isDark ? "#8A97AB" : "#5B6472";
+        }
+        ctx.fillText(GLYPHS[idx], x, y);
+      }
+    }
+  }
+
+  function loop(now) {
+    rafId = window.requestAnimationFrame(loop);
+    if (document.hidden || state.page !== "home") return;
+    // Cap at ~22 fps so low-end laptops & phones stay cool and fast.
+    if (now - lastDraw < 45) return;
+    lastDraw = now;
+    drawFrame(now * 0.001);
+  }
+
+  resize();
+  drawFrame(0);
+
+  if (!reduced) {
+    window.addEventListener("mousemove", (e) => {
+      if (state.page !== "home") return;
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = e.clientX - rect.left;
+      pointer.y = e.clientY - rect.top;
+    }, { passive: true });
+    rafId = window.requestAnimationFrame(loop);
+  }
+
+  window.addEventListener("resize", () => {
+    resize();
+    drawFrame(performance.now() * 0.001);
+  }, { passive: true });
+
+  window.addEventListener("beforeunload", () => {
+    if (rafId) window.cancelAnimationFrame(rafId);
+  });
+}
+
+/* ---------- Plain-English Helpers ---------- */
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -240,11 +402,28 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
+function getFriendlyTitle(inc, short = false) {
+  const fp = String(inc?.file_path || "").toLowerCase();
+  if (fp.includes("payment")) return short ? "Checkout" : "Checkout coupon crashed";
+  if (fp.includes("orders")) return short ? "Orders" : "Order email crashed";
+  if (fp && fp !== "unknown") {
+    const base = inc.file_path.split("/").pop();
+    return short ? base : `Problem in ${base}`;
+  }
+  return short ? "Issue" : "App problem found";
+}
+
+function getStatusInfo(status) {
+  if (status === "pr_drafted") return { label: "Fix ready", cls: "is-ready", dot: "is-fixed" };
+  if (status === "notified") return { label: "Team told", cls: "is-ready", dot: "is-fixed" };
+  if (status === "dismissed") return { label: "Ignored", cls: "is-done", dot: "is-done" };
+  return { label: "Needs fix", cls: "is-open", dot: "" };
+}
+
 function normalizeIncident(raw) {
   if (!raw || typeof raw !== "object") return null;
   const incident_id = String(raw.incident_id || "").trim();
   if (!incident_id) return null;
-
   return {
     incident_id,
     fingerprint: String(raw.fingerprint || incident_id),
@@ -253,16 +432,14 @@ function normalizeIncident(raw) {
       : 1,
     is_duplicate: Boolean(raw.is_duplicate),
     severity: String(raw.severity || "high").toLowerCase(),
-    service: String(raw.service || "app-service"),
+    service: String(raw.service || "demo-shop-victim"),
     file_path: String(raw.file_path || "unknown"),
     line_number: Number.isFinite(Number(raw.line_number))
       ? Math.max(1, Number(raw.line_number))
       : 1,
     commit_sha: String(raw.commit_sha || "HEAD"),
-    root_cause: String(raw.root_cause || "No root cause analysis provided yet."),
-    spoken_alert: String(
-      raw.spoken_alert || `Crash detected in ${raw.file_path || "app"}.`
-    ),
+    root_cause: String(raw.root_cause || "Something went wrong in this file."),
+    spoken_alert: String(raw.spoken_alert || `Problem found in ${raw.file_path || "your app"}.`),
     unified_diff: String(raw.unified_diff || ""),
     patched_content: String(raw.patched_content || ""),
     status: String(raw.status || "open").toLowerCase(),
@@ -279,52 +456,66 @@ function getSelectedIncident() {
 }
 
 function upsertIncidentLocal(incoming) {
-  const normalized = normalizeIncident(incoming);
-  if (!normalized) return null;
-
-  const idx = state.incidents.findIndex(
-    (item) => item.incident_id === normalized.incident_id
-  );
-  if (idx === -1) {
-    state.incidents.unshift(normalized);
-  } else {
-    state.incidents[idx] = { ...state.incidents[idx], ...normalized };
-  }
-  saveStateToStorage();
-  return normalized;
+  const inc = normalizeIncident(incoming);
+  if (!inc) return null;
+  const idx = state.incidents.findIndex((i) => i.incident_id === inc.incident_id);
+  if (idx === -1) state.incidents.unshift(inc);
+  else state.incidents[idx] = { ...state.incidents[idx], ...inc };
+  saveState();
+  return inc;
 }
 
-/* ---------- localStorage Mirror ---------- */
+/* ---------- Navigation ---------- */
 
-function saveStateToStorage() {
+function setPage(page) {
+  const safe = dom.pages[page] ? page : "home";
+  state.page = safe;
+  document.body.dataset.page = safe;
+  for (const [key, el] of Object.entries(dom.pages)) {
+    el.hidden = key !== safe;
+  }
+  for (const btn of dom.navItems) {
+    btn.classList.toggle("is-active", btn.dataset.pageTarget === safe);
+  }
+  if (window.location.hash !== `#${safe}`) {
+    window.history.replaceState(null, "", `#${safe}`);
+  }
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function setPasteOpen(open) {
+  dom.pasteDrawer.hidden = !open;
+  dom.btnTogglePaste.setAttribute("aria-expanded", String(open));
+  dom.btnTogglePaste.textContent = open ? "Hide" : "+ Add Error";
+  if (open) window.setTimeout(() => dom.inputTrace.focus(), 20);
+}
+
+/* ---------- localStorage ---------- */
+
+function saveState() {
   try {
-    const payload = {
-      incidents: state.incidents,
-      selectedId: state.selectedId,
-      languageHint: state.languageHint,
-      updatedAt: Date.now(),
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-  } catch {
-    // Ignore storage quota or private-mode errors cleanly.
-  }
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        incidents: state.incidents,
+        selectedId: state.selectedId,
+        languageHint: state.languageHint,
+        useKeyterms: state.useKeyterms,
+      })
+    );
+  } catch {}
 }
 
-function loadStateFromStorage() {
+function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed.incidents)) return false;
-
-    state.incidents = parsed.incidents
-      .map(normalizeIncident)
-      .filter(Boolean);
-    state.selectedId =
-      typeof parsed.selectedId === "string" ? parsed.selectedId : null;
-    if (parsed.languageHint === "hi-IN" || parsed.languageHint === "en-IN") {
-      state.languageHint = parsed.languageHint;
-    }
+    state.incidents = parsed.incidents.map(normalizeIncident).filter(Boolean);
+    state.selectedId = typeof parsed.selectedId === "string" ? parsed.selectedId : null;
+    if (parsed.languageHint === "hi-IN" || parsed.languageHint === "en-IN") state.languageHint = parsed.languageHint;
+    if (typeof parsed.useKeyterms === "boolean") state.useKeyterms = parsed.useKeyterms;
     state.incidents.forEach((inc) => state.seenIds.add(inc.incident_id));
     return state.incidents.length > 0;
   } catch {
@@ -332,1037 +523,290 @@ function loadStateFromStorage() {
   }
 }
 
-/* ---------- Pipeline Status Pills ---------- */
+/* ---------- Toasts ---------- */
 
-function setPipelineStage(activeStage, status = "active") {
-  const activeIdx = PIPELINE_STAGES.indexOf(activeStage);
-
-  for (const pill of dom.statusPills) {
-    const stage = pill.dataset.stage;
-    const idx = PIPELINE_STAGES.indexOf(stage);
-    pill.classList.remove("is-active", "is-done", "is-error");
-
-    if (!activeStage) continue;
-    if (stage === activeStage) {
-      if (status === "error") pill.classList.add("is-error");
-      else if (status === "done") pill.classList.add("is-done");
-      else pill.classList.add("is-active");
-    } else if (activeIdx > -1 && idx < activeIdx) {
-      pill.classList.add("is-done");
-    }
-  }
-}
-
-function setStorageBadge(mode) {
-  state.storageMode = mode;
-  dom.storagePill.classList.remove("is-live", "is-demo");
-
-  if (mode === "demo-preview") {
-    dom.storagePill.textContent = "Preview mode";
-    dom.storagePill.classList.add("is-demo");
-  } else if (mode === "syncing") {
-    dom.storagePill.textContent = "Syncing…";
-  } else {
-    dom.storagePill.textContent = `Store: ${mode}`;
-    dom.storagePill.classList.add("is-live");
-  }
-}
-
-/* ---------- Toast Alerts ---------- */
-
-function showToast(message, variant = "info", durationMs = 4500) {
-  if (!dom.toastContainer) return;
-
+function showToast(message, variant = "info", durationMs = 3600) {
   const toast = document.createElement("div");
   toast.className = `toast toast-${variant}`;
-
   const text = document.createElement("span");
   text.textContent = message;
-
   const close = document.createElement("button");
   close.type = "button";
   close.className = "toast-close";
-  close.setAttribute("aria-label", "Dismiss notification");
+  close.setAttribute("aria-label", "Close");
   close.textContent = "×";
   close.addEventListener("click", () => toast.remove());
-
   toast.append(text, close);
   dom.toastContainer.appendChild(toast);
+  if (durationMs > 0) window.setTimeout(() => toast.remove(), durationMs);
+}
 
-  if (durationMs > 0) {
-    window.setTimeout(() => {
-      if (toast.isConnected) toast.remove();
-    }, durationMs);
+/* ---------- Badges & Rendering ---------- */
+
+function setStorageBadge(mode) {
+  state.storageMode = mode;
+  const isLive = mode === "github_issues" || mode === "github-issues" || mode === "github";
+  dom.storagePill.textContent = isLive ? "GitHub live" : mode === "memory" ? "Practice mode" : "Demo";
+  dom.connBadge.className = isLive ? "status-pill is-ready" : "status-pill is-done";
+  dom.connBadge.textContent = isLive ? "Live GitHub" : mode === "memory" ? "Practice mode" : "Ready";
+}
+
+function updateSyncText() {
+  if (!state.apiAvailable) {
+    dom.lastSyncedText.textContent = "Demo preview";
+    return;
   }
+  if (!state.lastSyncedAt) {
+    dom.lastSyncedText.textContent = "Syncing…";
+    return;
+  }
+  const s = Math.max(0, Math.floor((Date.now() - state.lastSyncedAt) / 1000));
+  dom.lastSyncedText.textContent = s < 5 ? "Synced now" : s < 60 ? `Synced ${s}s ago` : `Synced ${Math.floor(s / 60)}m ago`;
 }
-
-function clearToasts() {
-  if (dom.toastContainer) dom.toastContainer.innerHTML = "";
-}
-
-/* ---------- Unified Diff Renderer ---------- */
 
 function renderDiff(diffText) {
   dom.diffViewer.innerHTML = "";
-  const source = diffText && diffText.trim()
-    ? diffText
-    : "// No unified diff attached to this incident yet.";
-
-  const fragment = document.createDocumentFragment();
+  const source = diffText && diffText.trim() ? diffText : "// No code changes yet.";
+  const frag = document.createDocumentFragment();
   for (const line of source.split(/\r?\n/)) {
     const span = document.createElement("span");
     span.className = "diff-line";
-
-    if (line.startsWith("+++") || line.startsWith("---")) {
-      span.classList.add("is-meta");
-    } else if (line.startsWith("@@")) {
-      span.classList.add("is-hunk");
-    } else if (line.startsWith("+")) {
-      span.classList.add("is-add");
-    } else if (line.startsWith("-")) {
-      span.classList.add("is-del");
-    } else {
-      span.classList.add("is-ctx");
-    }
-
+    if (line.startsWith("+++") || line.startsWith("---")) span.classList.add("is-meta");
+    else if (line.startsWith("@@")) span.classList.add("is-hunk");
+    else if (line.startsWith("+")) span.classList.add("is-add");
+    else if (line.startsWith("-")) span.classList.add("is-del");
     span.textContent = line || " ";
-    fragment.appendChild(span);
+    frag.appendChild(span);
   }
-
-  dom.diffViewer.appendChild(fragment);
+  dom.diffViewer.appendChild(frag);
 }
 
-/* ---------- Incident Feed & Detail Rendering ---------- */
-
-function getFilteredIncidents() {
-  if (state.filter === "open") {
-    return state.incidents.filter((inc) => inc.status === "open");
-  }
-  if (state.filter === "pr_drafted") {
-    return state.incidents.filter((inc) => inc.status === "pr_drafted");
-  }
-  return state.incidents;
-}
-
-function renderIncidentFeed() {
-  dom.incidentCount.textContent = String(state.incidents.length);
-  const filtered = getFilteredIncidents();
-
-  if (filtered.length === 0) {
-    const filterLabel =
-      state.filter === "all" ? "No incidents yet" : `No ${state.filter.replace("_", " ")} incidents`;
-    dom.incidentFeed.innerHTML = `
-      <div class="empty-state">
-        <p class="empty-title">${escapeHtml(filterLabel)}</p>
-        <p class="empty-copy">Paste a stack trace below or trigger a crash from <code>/demo-store/</code>.</p>
-      </div>
-    `;
-    return;
-  }
-
-  const fragment = document.createDocumentFragment();
-  for (const inc of filtered) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.setAttribute("role", "listitem");
-    card.className = "incident-card";
-    if (inc.incident_id === state.selectedId) card.classList.add("is-selected");
-
-    const sevClass = `badge-sev-${["critical", "high", "medium", "low"].includes(inc.severity) ? inc.severity : "high"}`;
-    const statusClass = `badge-status-${["open", "pr_drafted", "notified", "dismissed"].includes(inc.status) ? inc.status : "open"}`;
-    const statusLabel = inc.status.replaceAll("_", " ");
-
-    card.innerHTML = `
-      <div class="incident-card-top">
-        <div class="incident-card-badges">
-          <span class="badge ${sevClass}">${escapeHtml(inc.severity)}</span>
-          <span class="badge badge-subtle">×${escapeHtml(inc.occurrence_count)}</span>
-          ${inc.is_duplicate ? '<span class="badge badge-warn">dup</span>' : ""}
-        </div>
-        <span class="badge ${statusClass}">${escapeHtml(statusLabel)}</span>
-      </div>
-      <div class="incident-card-location">${escapeHtml(inc.file_path)}:${escapeHtml(inc.line_number)}</div>
-      <p class="incident-card-cause">${escapeHtml(inc.root_cause)}</p>
-      <div class="incident-card-footer">
-        <span>${escapeHtml(inc.service)}</span>
-        <span>${escapeHtml(inc.commit_sha.slice(0, 7))}</span>
-      </div>
-    `;
-
-    card.addEventListener("click", () => {
-      state.selectedId = inc.incident_id;
-      saveStateToStorage();
-      renderAll();
-    });
-
-    fragment.appendChild(card);
-  }
+function renderFeed() {
+  const openCount = state.incidents.filter((i) => i.status === "open").length;
+  dom.navOpenCount.textContent = String(openCount);
+  dom.navOpenCount.hidden = openCount === 0;
 
   dom.incidentFeed.innerHTML = "";
-  dom.incidentFeed.appendChild(fragment);
+  const frag = document.createDocumentFragment();
+  for (const inc of state.incidents) {
+    const st = getStatusInfo(inc.status);
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.setAttribute("role", "listitem");
+    pill.className = "problem-pill";
+    if (inc.incident_id === state.selectedId) pill.classList.add("is-selected");
+    pill.innerHTML = `
+      <span class="pill-dot ${st.dot}" aria-hidden="true"></span>
+      <span>${escapeHtml(getFriendlyTitle(inc, true))}</span>
+      ${inc.occurrence_count > 1 ? `<span>×${escapeHtml(inc.occurrence_count)}</span>` : ""}
+    `;
+    pill.addEventListener("click", () => {
+      state.selectedId = inc.incident_id;
+      saveState();
+      renderAll();
+    });
+    frag.appendChild(pill);
+  }
+  dom.incidentFeed.appendChild(frag);
 }
 
-function renderActiveDetail() {
+function renderDetail() {
   const inc = getSelectedIncident();
-  const hasIncident = Boolean(inc);
-
-  dom.detailEmpty.hidden = hasIncident;
-  dom.detailContent.hidden = !hasIncident;
-
-  // Keep quick action chips disabled when no incident is selected.
-  dom.chipDraftNotify.disabled = !hasIncident;
-  dom.chipExplain.disabled = !hasIncident;
-  dom.chipDismiss.disabled = !hasIncident;
-
+  const has = Boolean(inc);
+  dom.detailEmpty.hidden = has;
+  dom.detailContent.hidden = !has;
   if (!inc) return;
 
-  const sev = ["critical", "high", "medium", "low"].includes(inc.severity)
-    ? inc.severity
-    : "high";
-  const statusKey = ["open", "pr_drafted", "notified", "dismissed"].includes(inc.status)
-    ? inc.status
-    : "open";
+  const idx = state.incidents.findIndex((i) => i.incident_id === inc.incident_id);
+  dom.detailNumber.textContent = String(Math.max(1, idx + 1)).padStart(2, "0");
 
-  dom.detailSeverity.className = `badge badge-sev-${sev}`;
-  dom.detailSeverity.textContent = sev;
-
-  dom.detailStatus.className = `badge badge-status-${statusKey}`;
-  dom.detailStatus.textContent = statusKey.replaceAll("_", " ");
-
+  const st = getStatusInfo(inc.status);
+  dom.detailStatus.className = `status-pill ${st.cls}`;
+  dom.detailStatus.textContent = st.label;
   dom.detailOccurrences.textContent = `×${inc.occurrence_count}`;
-  dom.detailDuplicate.hidden = !inc.is_duplicate;
-
+  dom.detailFriendlyTitle.textContent = getFriendlyTitle(inc);
   dom.detailLocation.textContent = `${inc.file_path}:${inc.line_number}`;
   dom.detailService.textContent = inc.service;
-  dom.detailCommit.textContent = inc.commit_sha;
-  dom.detailId.textContent = inc.incident_id;
   dom.detailRootCause.textContent = inc.root_cause;
   dom.diffFilename.textContent = inc.file_path;
+  dom.detailCommit.textContent = inc.commit_sha;
+  dom.detailId.textContent = inc.incident_id;
 
-  const alreadyDrafted = inc.status === "pr_drafted";
-  dom.btnDraftPr.disabled = alreadyDrafted || state.isBusy;
-  dom.btnDraftPr.textContent = alreadyDrafted ? "PR Already Drafted" : "Draft PR & Notify";
-  dom.chipDraftNotify.disabled = alreadyDrafted || state.isBusy;
-  dom.chipDraftNotify.title = alreadyDrafted
-    ? "A PR has already been drafted for this incident"
-    : "Draft a reviewable PR and notify the team";
-  dom.chipExplain.disabled = state.isBusy;
-  dom.chipDismiss.disabled = state.isBusy || inc.status === "dismissed";
+  const drafted = inc.status === "pr_drafted";
+  dom.btnDraftPr.hidden = drafted && Boolean(inc.pr_url);
+  dom.btnDraftPr.disabled = drafted || state.isBusy;
+  dom.btnDraftPr.textContent = drafted ? "Fix Drafted" : "Create Fix & Notify";
 
   if (inc.pr_url) {
     dom.detailPrLink.href = inc.pr_url;
     dom.detailPrLink.hidden = false;
-    dom.detailPrLink.textContent = inc.pr_number ? `Open PR #${inc.pr_number} ↗` : "Open PR ↗";
+    dom.detailPrLink.textContent = inc.pr_number ? `View Fix #${inc.pr_number} ↗` : "View Fix on GitHub ↗";
   } else {
     dom.detailPrLink.hidden = true;
   }
 
-  if (inc.team_notified) {
-    const channel = inc.notify_channel ? ` via ${inc.notify_channel}` : "";
-    dom.detailTeamPing.textContent = `Team notified${channel}`;
-    dom.detailTeamPing.hidden = false;
-  } else {
-    dom.detailTeamPing.hidden = true;
+  dom.chipDismiss.disabled = state.isBusy || inc.status === "dismissed";
+
+  const showMeta = Boolean(inc.team_notified || inc.branch_name || drafted || inc.status === "notified");
+  dom.detailPrMeta.hidden = !showMeta;
+  if (showMeta) {
+    dom.detailTeamPing.hidden = !inc.team_notified;
+    dom.detailBranchWrap.hidden = !inc.branch_name;
+    dom.detailBranchName.textContent = inc.branch_name || "—";
+    dom.detailChannelWrap.hidden = !inc.notify_channel;
+    dom.detailChannelName.textContent = inc.notify_channel || "—";
+    dom.detailAlertState.hidden = inc.team_notified;
+    dom.detailAlertState.textContent = "No team webhook yet";
   }
 
   renderDiff(inc.unified_diff);
 }
 
 function renderAll() {
-  renderIncidentFeed();
-  renderActiveDetail();
+  renderFeed();
+  renderDetail();
 }
 
-/* ---------- Core API Client (relative /api/* only) ---------- */
+/* ---------- API Helper (relative /api/* only) ---------- */
 
 async function fetchJson(url, options = {}, timeoutMs = API_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const response = await fetch(url, {
+    const res = await fetch(url, {
       ...options,
       signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers || {}),
-      },
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     });
-
-    const rawText = await response.text();
+    const raw = await res.text();
     let data = null;
-    if (rawText) {
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = null;
-      }
+    if (raw) {
+      try { data = JSON.parse(raw); } catch { data = null; }
     }
-
-    if (!response.ok) {
-      const serverMsg =
-        data && typeof data.error === "string"
-          ? data.error
-          : `Request failed (${response.status})`;
-      const err = new Error(serverMsg);
-      err.status = response.status;
-      err.payload = data;
+    if (!res.ok) {
+      const err = new Error(data?.error || `Request failed (${res.status}).`);
+      err.status = res.status;
       throw err;
     }
-
-    if (!data || typeof data !== "object") {
-      throw new Error("Server returned an unexpected non-JSON response.");
-    }
-
+    if (!data || typeof data !== "object") throw new Error("Unexpected response.");
     return data;
   } catch (err) {
-    if (err.name === "AbortError") {
-      const timeoutErr = new Error("Request timed out. Please retry.");
-      timeoutErr.isTimeout = true;
-      throw timeoutErr;
-    }
+    if (err.name === "AbortError") throw new Error("Timed out — try again.");
     throw err;
   } finally {
     window.clearTimeout(timer);
   }
 }
 
-/* ---------- Audio Unlock, TTS Player & SpeechSynthesis Fallback ---------- */
-
-function setSpeakingUi(isSpeaking, providerLabel = null) {
-  dom.voiceOrb.classList.toggle("is-speaking", isSpeaking);
-  dom.btnStopAudio.hidden = !isSpeaking;
-  dom.btnReplayAudio.disabled = !state.lastSpokenText;
-
-  if (providerLabel) {
-    dom.ttsProviderBadge.textContent = providerLabel;
-  }
-  if (isSpeaking) {
-    setPipelineStage("speaking", "active");
-  }
-}
-
-function releaseCurrentAudioUrl() {
-  if (state.currentAudioUrl) {
-    URL.revokeObjectURL(state.currentAudioUrl);
-    state.currentAudioUrl = null;
-  }
-}
-
-function stopSpeaking() {
-  try {
-    dom.ttsAudio.pause();
-    dom.ttsAudio.currentTime = 0;
-  } catch {
-    // Ignore pause errors when no source is loaded.
-  }
-  releaseCurrentAudioUrl();
-
-  if ("speechSynthesis" in window) {
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      // Ignore synthesis cancel errors.
-    }
-  }
-
-  setSpeakingUi(false, "Stopped");
-  setPipelineStage("speaking", "done");
-}
-
-function unlockBrowserAudio() {
-  try {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (AudioContextClass) {
-      if (!state.audioCtx) state.audioCtx = new AudioContextClass();
-      if (state.audioCtx.state === "suspended") {
-        state.audioCtx.resume().catch(() => {});
-      }
-      // Play a near-silent 60ms tone so browsers mark audio unlocked for auto-alerts.
-      const osc = state.audioCtx.createOscillator();
-      const gain = state.audioCtx.createGain();
-      gain.gain.value = 0.001;
-      osc.connect(gain);
-      gain.connect(state.audioCtx.destination);
-      osc.frequency.value = 520;
-      osc.start();
-      osc.stop(state.audioCtx.currentTime + 0.06);
-    }
-  } catch {
-    // Continue even if Web Audio API is unavailable.
-  }
-
-  // Also prime the <audio> element with a tiny silent WAV data URI.
-  try {
-    dom.ttsAudio.src =
-      "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-    const playPromise = dom.ttsAudio.play();
-    if (playPromise && typeof playPromise.then === "function") {
-      playPromise.catch(() => {});
-    }
-  } catch {
-    // Safe ignore.
-  }
-}
-
-function toggleArmMode() {
-  state.isArmed = !state.isArmed;
-  dom.btnArmMode.classList.toggle("is-armed", state.isArmed);
-  dom.btnArmMode.setAttribute("aria-pressed", String(state.isArmed));
-  dom.armLabel.textContent = state.isArmed ? "On-Call Armed" : "Arm On-Call Mode";
-
-  if (state.isArmed) {
-    unlockBrowserAudio();
-    const inc = getSelectedIncident();
-    const msg = inc
-      ? `On-call mode armed. Latest alert: ${inc.spoken_alert}`
-      : "On-call mode armed. Listening for incoming crashes.";
-    dom.briefingText.textContent = msg;
-    showToast("On-Call Mode armed — audio autoplay unlocked.", "success", 3200);
-    speakBriefing(msg, { languageCode: state.languageHint });
-  } else {
-    stopSpeaking();
-    dom.ttsProviderBadge.textContent = "Disarmed";
-    showToast("On-Call Mode disarmed.", "info", 2200);
-  }
-}
-
-function base64ToBlob(base64, mimeType) {
-  const cleaned = String(base64 || "").replace(/^data:[^;]+;base64,/, "").trim();
-  const binary = atob(cleaned);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: mimeType || "audio/wav" });
-}
-
-function speakWithBrowserFallback(text, languageCode = "en-IN") {
-  return new Promise((resolve) => {
-    if (!("speechSynthesis" in window)) {
-      setSpeakingUi(false, "Text only");
-      setPipelineStage("speaking", "done");
-      resolve(false);
-      return;
-    }
-
-    try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = languageCode === "hi-IN" ? "hi-IN" : "en-IN";
-      utterance.rate = 1.03;
-
-      utterance.onstart = () => setSpeakingUi(true, "Browser TTS");
-      utterance.onend = () => {
-        setSpeakingUi(false, "Browser TTS");
-        setPipelineStage("speaking", "done");
-        resolve(true);
-      };
-      utterance.onerror = () => {
-        setSpeakingUi(false, "Text only");
-        setPipelineStage("speaking", "done");
-        resolve(false);
-      };
-
-      setSpeakingUi(true, "Browser TTS");
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      setSpeakingUi(false, "Text only");
-      setPipelineStage("speaking", "done");
-      resolve(false);
-    }
-  });
-}
-
-async function speakBriefing(text, { languageCode = state.languageHint } = {}) {
-  const cleanText = String(text || "").trim();
-  if (!cleanText) return false;
-
-  stopSpeaking();
-  state.lastSpokenText = cleanText;
-  state.lastSpokenLang = languageCode;
-  dom.briefingText.textContent = cleanText;
-  dom.btnReplayAudio.disabled = false;
-  setSpeakingUi(true, "Synthesizing…");
-
-  try {
-    const data = await fetchJson(
-      "/api/voice-tts",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          text: cleanText,
-          language_code: languageCode,
-          voice_id: DEFAULT_TTS_VOICE,
-        }),
-      },
-      TTS_TIMEOUT_MS
-    );
-
-    if (!data.audio_base64) {
-      throw new Error("TTS response missing audio_base64.");
-    }
-
-    const blob = base64ToBlob(data.audio_base64, data.mime_type || "audio/wav");
-    releaseCurrentAudioUrl();
-    state.currentAudioUrl = URL.createObjectURL(blob);
-    dom.ttsAudio.src = state.currentAudioUrl;
-
-    const provider = data.provider_used || "gnani-timbre";
-    setSpeakingUi(true, provider);
-
-    await new Promise((resolve, reject) => {
-      dom.ttsAudio.onended = () => {
-        releaseCurrentAudioUrl();
-        setSpeakingUi(false, provider);
-        setPipelineStage("speaking", "done");
-        resolve();
-      };
-      dom.ttsAudio.onerror = () => {
-        releaseCurrentAudioUrl();
-        reject(new Error("Audio playback failed."));
-      };
-      const playPromise = dom.ttsAudio.play();
-      if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch(reject);
-      }
-    });
-
-    return true;
-  } catch (err) {
-    // Graceful stage-proof fallback if /api/voice-tts is offline, slow, or blocked.
-    if (err.name !== "NotAllowedError") {
-      showToast("Voice API unavailable — using browser speech fallback.", "warn", 3200);
-    } else {
-      showToast("Autoplay blocked — click Arm On-Call Mode or Replay.", "warn", 4000);
-    }
-    return speakWithBrowserFallback(cleanText, languageCode);
-  }
-}
-
-/* Auto-brief newly arriving crashes whenever On-Call Mode is armed. */
-function onNewIncidentArrived(incident) {
-  if (!incident) return;
-  const alertText =
-    incident.spoken_alert ||
-    `Crash in ${incident.service} at ${incident.file_path} line ${incident.line_number}.`;
-  state.lastSpokenText = alertText;
-  state.lastSpokenLang = state.languageHint;
-  dom.briefingText.textContent = alertText;
-  dom.btnReplayAudio.disabled = false;
-
-  if (state.isArmed) {
-    speakBriefing(alertText, { languageCode: state.languageHint });
-  }
-}
-
-/* ---------- Push-to-Talk Recorder & Voice Intent Chain ---------- */
-
-function pickSupportedMimeType() {
-  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
-    return "";
-  }
-  const candidates = [
-    "audio/webm;codecs=opus",
-    "audio/webm",
-    "audio/mp4",
-    "audio/ogg;codecs=opus",
-  ];
-  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
-}
-
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = String(reader.result || "");
-      const commaIdx = result.indexOf(",");
-      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-    };
-    reader.onerror = () => reject(new Error("Could not encode audio recording."));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function updatePttUi(mode, labelText = null) {
-  dom.btnPtt.classList.remove("is-recording", "is-processing");
-  dom.btnPtt.setAttribute("aria-pressed", String(mode === "recording"));
-
-  if (mode === "recording") {
-    dom.btnPtt.classList.add("is-recording");
-    dom.pttTitle.textContent = "Listening… Release to Send";
-    dom.pttTimer.textContent = labelText || "Recording 0:00 / 0:30";
-  } else if (mode === "processing") {
-    dom.btnPtt.classList.add("is-processing");
-    dom.pttTitle.textContent = "Processing Voice…";
-    dom.pttTimer.textContent = labelText || "Transcribing & routing intent";
-  } else {
-    dom.pttTitle.textContent = "Hold to Talk";
-    dom.pttTimer.textContent =
-      labelText || "Ready • Try “Draft the PR” or “Haan PR draft kar do”";
-  }
-}
-
-function formatSeconds(ms) {
-  const secs = Math.max(0, Math.floor(ms / 1000));
-  return `0:${String(secs).padStart(2, "0")}`;
-}
-
-function cleanupMicStream() {
-  if (state.recordTimerId) {
-    window.clearInterval(state.recordTimerId);
-    state.recordTimerId = null;
-  }
-  if (state.recordMaxTimerId) {
-    window.clearTimeout(state.recordMaxTimerId);
-    state.recordMaxTimerId = null;
-  }
-  if (state.mediaStream) {
-    state.mediaStream.getTracks().forEach((track) => track.stop());
-    state.mediaStream = null;
-  }
-  state.mediaRecorder = null;
-}
-
-function setLanguageHint(lang) {
-  state.languageHint = lang === "hi-IN" ? "hi-IN" : "en-IN";
-  for (const btn of dom.langButtons) {
-    const active = btn.dataset.lang === state.languageHint;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-pressed", String(active));
-  }
-  saveStateToStorage();
-}
-
-function setIntentDisplay(transcript, actionLabel = "No command") {
-  dom.transcriptText.textContent = transcript || "Your spoken command and routed action will appear here.";
-  dom.intentBadge.textContent = actionLabel;
-}
-
-async function dismissSelectedIncident() {
-  const inc = getSelectedIncident();
-  if (!inc) return null;
-  const updated = upsertIncidentLocal({ ...inc, status: "dismissed" });
-  renderAll();
-  showToast(`Dismissed ${inc.file_path}:${inc.line_number}.`, "info", 2800);
-  return updated;
-}
-
-async function executeIntentAction(action, spokenReply, inc) {
-  const safeReply = String(spokenReply || "").trim();
-
-  if (action === "draft_pr") {
-    const result = await draftPrForSelected({ action: "draft_pr", notifyTeam: false });
-    if (result) {
-      const msg = safeReply || `Drafted PR for ${result.file_path} line ${result.line_number}.`;
-      await speakBriefing(msg, { languageCode: state.languageHint });
-    }
-    return;
-  }
-
-  if (action === "draft_pr_and_notify") {
-    const result = await draftPrForSelected({ action: "draft_pr", notifyTeam: true });
-    if (result) {
-      const msg = safeReply || `PR drafted and team notified for ${result.file_path}.`;
-      await speakBriefing(msg, { languageCode: state.languageHint });
-    }
-    return;
-  }
-
-  if (action === "notify_team") {
-    const result = await draftPrForSelected({ action: "notify_only", notifyTeam: true });
-    if (result) {
-      const msg = safeReply || `Team alerted about ${result.file_path}.`;
-      await speakBriefing(msg, { languageCode: state.languageHint });
-    }
-    return;
-  }
-
-  if (action === "read_diff") {
-    const explain =
-      safeReply ||
-      (inc
-        ? `${inc.root_cause} Recommended fix patches ${inc.file_path} line ${inc.line_number}.`
-        : "No active incident is selected to explain.");
-    await speakBriefing(explain, { languageCode: state.languageHint });
-    return;
-  }
-
-  if (action === "dismiss") {
-    await dismissSelectedIncident();
-    const msg = safeReply || "Incident dismissed.";
-    await speakBriefing(msg, { languageCode: state.languageHint });
-    return;
-  }
-
-  // Fallback for "unknown" intent
-  const retryMsg =
-    safeReply || "Sorry, I did not catch that. Say Draft PR, Explain Fix, or Dismiss.";
-  await speakBriefing(retryMsg, { languageCode: state.languageHint });
-}
-
-/**
- * Strict sequential voice pipeline:
- * POST /api/voice-stt -> POST /api/voice-intent -> (POST /api/draft-pr) -> POST /api/voice-tts
- */
-async function processRecordedAudio(audioBlob, mimeType) {
-  updatePttUi("processing", "Checking audio size…");
-  setPipelineStage("listening", "active");
-
-  try {
-    const audioBase64 = await blobToBase64(audioBlob);
-    if (audioBase64.length > MAX_AUDIO_BASE64_BYTES) {
-      throw new Error("Recording exceeds 4 MB limit. Please record a shorter clip (3–15s).");
-    }
-
-    // Step 1: Speech-to-Text (Gnani Prisma v3.0)
-    updatePttUi("processing", "1/3 Transcribing speech…");
-    const stt = await fetchJson("/api/voice-stt", {
-      method: "POST",
-      body: JSON.stringify({
-        audio_base64: audioBase64,
-        mime_type: mimeType || "audio/webm",
-        language_hint: state.languageHint,
-        keyterms: DEFAULT_KEYTERMS,
-      }),
-    });
-
-    const transcript = String(stt.transcript || "").trim();
-    if (!transcript) {
-      throw new Error("No speech detected. Hold the button and speak clearly.");
-    }
-
-    setIntentDisplay(transcript, stt.detected_language || state.languageHint);
-
-    // Step 2: Intent Routing (Gnani Evon v3.5)
-    updatePttUi("processing", "2/3 Routing intent…");
-    const inc = getSelectedIncident();
-    const intent = await fetchJson("/api/voice-intent", {
-      method: "POST",
-      body: JSON.stringify({
-        transcript,
-        incident_id: inc ? inc.incident_id : null,
-        file_path: inc ? inc.file_path : null,
-        root_cause: inc ? inc.root_cause : null,
-        unified_diff: inc ? inc.unified_diff : null,
-      }),
-    });
-
-    const action = String(intent.action || "unknown");
-    const shownTranscript = String(intent.normalized_transcript || transcript);
-    setIntentDisplay(shownTranscript, action.replaceAll("_", " "));
-    setPipelineStage("listening", "done");
-
-    // Step 3 & 4: Execute PR/notify/explain action + speak confirmation via Timbre v3.0
-    updatePttUi("processing", "3/3 Executing action…");
-    await executeIntentAction(action, intent.spoken_reply, inc);
-  } catch (err) {
-    setPipelineStage("listening", "error");
-    showToast(`Voice command error: ${err.message}`, "error", 5500);
-    dom.intentBadge.textContent = "Error";
-  } finally {
-    updatePttUi("idle");
-  }
-}
-
-async function startRecording() {
-  if (state.isRecording || state.isBusy) return;
-
-  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-    showToast("Microphone unavailable here — use Quick Actions below.", "warn", 4500);
-    return;
-  }
-
-  // Stop any playing TTS so the mic doesn't record our own speaker output.
-  stopSpeaking();
-
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    state.mediaStream = stream;
-    state.recordChunks = [];
-
-    const preferredMime = pickSupportedMimeType();
-    const recorder = preferredMime
-      ? new MediaRecorder(stream, { mimeType: preferredMime })
-      : new MediaRecorder(stream);
-
-    state.activeMimeType = recorder.mimeType || preferredMime || "audio/webm";
-    state.mediaRecorder = recorder;
-    state.recordStartedAt = Date.now();
-    state.isRecording = true;
-
-    recorder.ondataavailable = (event) => {
-      if (event.data && event.data.size > 0) {
-        state.recordChunks.push(event.data);
-      }
-    };
-
-    recorder.onstop = () => {
-      const durationMs = Date.now() - state.recordStartedAt;
-      const mimeType = state.activeMimeType;
-      const chunks = state.recordChunks.slice();
-      state.isRecording = false;
-      cleanupMicStream();
-
-      if (durationMs < MIN_RECORD_MS || chunks.length === 0) {
-        updatePttUi("idle", "Hold slightly longer while speaking.");
-        showToast("Clip too short — hold button while speaking.", "warn", 2800);
-        return;
-      }
-
-      const blob = new Blob(chunks, { type: mimeType });
-      processRecordedAudio(blob, mimeType);
-    };
-
-    recorder.start();
-    updatePttUi("recording", "Recording 0:00 / 0:30");
-    setPipelineStage("listening", "active");
-
-    state.recordTimerId = window.setInterval(() => {
-      const elapsed = Date.now() - state.recordStartedAt;
-      dom.pttTimer.textContent = `Recording ${formatSeconds(elapsed)} / 0:30`;
-    }, 250);
-
-    state.recordMaxTimerId = window.setTimeout(() => {
-      if (state.isRecording) {
-        showToast("Reached 30s limit — sending recording.", "info", 2400);
-        stopRecording();
-      }
-    }, MAX_RECORD_MS);
-  } catch (err) {
-    cleanupMicStream();
-    state.isRecording = false;
-    updatePttUi("idle");
-
-    if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-      showToast("Microphone permission denied — use Quick Actions below.", "error", 5000);
-    } else if (err.name === "NotFoundError") {
-      showToast("No microphone found — use Quick Actions below.", "warn", 4500);
-    } else {
-      showToast(`Mic error: ${err.message}`, "error", 4500);
-    }
-  }
-}
-
-function stopRecording() {
-  if (!state.isRecording || !state.mediaRecorder) return;
-  try {
-    if (state.mediaRecorder.state !== "inactive") {
-      state.mediaRecorder.stop();
-    }
-  } catch {
-    state.isRecording = false;
-    cleanupMicStream();
-    updatePttUi("idle");
-  }
-}
-
-function isTypingTarget(target) {
-  if (!target) return false;
-  const tag = (target.tagName || "").toUpperCase();
-  return (
-    tag === "INPUT" ||
-    tag === "TEXTAREA" ||
-    tag === "SELECT" ||
-    Boolean(target.isContentEditable)
-  );
-}
-
-/* ---------- Stage-Proof Quick-Action Chips ---------- */
-
-async function handleQuickChip(action) {
-  const inc = getSelectedIncident();
-  if (!inc) {
-    showToast("Select or paste an incident first.", "warn");
-    return;
-  }
-  if (state.isBusy || state.isRecording) return;
-
-  const chipLabels = {
-    draft_pr_and_notify: "Quick chip: Draft PR & Notify",
-    read_diff: "Quick chip: Explain Fix",
-    dismiss: "Quick chip: Dismiss",
-  };
-
-  setIntentDisplay(chipLabels[action] || action, action.replaceAll("_", " "));
-  await executeIntentAction(action, "", inc);
-}
-
-function replayLastBriefing() {
-  if (!state.lastSpokenText) {
-    const inc = getSelectedIncident();
-    if (inc) state.lastSpokenText = inc.spoken_alert;
-  }
-  if (!state.lastSpokenText) {
-    showToast("No briefing available to replay yet.", "info", 2200);
-    return;
-  }
-  speakBriefing(state.lastSpokenText, { languageCode: state.lastSpokenLang });
-}
-
-/* ---------- Live Polling (GET /api/incidents) ---------- */
+/* ---------- Polling ---------- */
 
 async function pollIncidents({ manual = false } = {}) {
-  if (state.isPolling) return;
-  if (!manual && document.hidden) return;
-
+  if (state.isPolling || (!manual && document.hidden)) return;
   state.isPolling = true;
   if (manual) dom.btnRefresh.disabled = true;
 
   try {
     const data = await fetchJson("/api/incidents", { method: "GET" }, 10000);
-    if (!Array.isArray(data.incidents)) {
-      throw new Error("Malformed /api/incidents response.");
-    }
-
+    if (!Array.isArray(data.incidents)) throw new Error("Invalid data.");
     state.apiAvailable = true;
-    setStorageBadge(data.storage_mode || "memory");
+    state.lastSyncedAt = Date.now();
+    const mode = data.storage_mode || "memory";
+    setStorageBadge(mode);
 
-    let newestArrival = null;
+    let newest = null;
     for (const raw of data.incidents) {
-      const normalized = normalizeIncident(raw);
-      if (!normalized) continue;
-
-      const isNew = !state.seenIds.has(normalized.incident_id);
-      if (isNew) {
-        state.seenIds.add(normalized.incident_id);
-        if (!newestArrival) newestArrival = normalized;
+      const inc = normalizeIncident(raw);
+      if (!inc) continue;
+      if (!state.seenIds.has(inc.incident_id)) {
+        state.seenIds.add(inc.incident_id);
+        if (!newest) newest = inc;
       }
-      upsertIncidentLocal(normalized);
+      upsertIncidentLocal(inc);
     }
 
-    if (!state.selectedId && state.incidents.length > 0) {
-      state.selectedId = state.incidents[0].incident_id;
-    }
-
+    if (!state.selectedId && state.incidents.length > 0) state.selectedId = state.incidents[0].incident_id;
     renderAll();
+    updateSyncText();
 
-    if (manual) {
-      showToast(`Synced ${data.incidents.length} incident(s).`, "success", 2400);
-    }
-
-    if (newestArrival && state.incidents.length > 0) {
-      setPipelineStage("trace_received", "done");
-      onNewIncidentArrived(newestArrival);
-    }
-  } catch (err) {
+    if (manual) showToast("Synced!", "success", 2000);
+    if (newest && state.isArmed && state.page === "workspace") speakText(newest.spoken_alert);
+  } catch {
     state.apiAvailable = false;
     setStorageBadge("demo-preview");
-    if (manual) {
-      showToast(
-        `Backend unavailable (${err.message}). Showing cached preview.`,
-        "warn",
-        4000
-      );
-    }
+    updateSyncText();
+    if (manual) showToast("Demo preview mode.", "error", 2800);
   } finally {
     state.isPolling = false;
     if (manual) dom.btnRefresh.disabled = false;
   }
 }
 
-function startPolling() {
-  if (state.pollTimerId) window.clearInterval(state.pollTimerId);
-  state.pollTimerId = window.setInterval(() => {
-    pollIncidents({ manual: false });
-  }, POLL_INTERVAL_MS);
-}
+/* ---------- Add Error ---------- */
 
-/* ---------- Manual Crash Paste Box (POST /api/webhook-crash) ---------- */
-
-function fillSampleCrash(key) {
+function loadSample(key) {
   const sample = SAMPLE_CRASHES[key];
   if (!sample) return;
   dom.inputService.value = sample.service;
   dom.inputCommit.value = sample.commit_sha;
   dom.inputError.value = sample.error_message;
   dom.inputTrace.value = sample.stack_trace;
-  showToast(`Loaded ${key === "payment" ? "payment.js:42" : "orders.js:27"} sample trace.`, "info", 2200);
+  showToast(`Loaded ${key === "payment" ? "checkout" : "orders"} bug.`, "info", 2000);
 }
 
-async function handlePasteSubmit(event) {
-  event.preventDefault();
+async function handlePasteSubmit(e) {
+  e.preventDefault();
   if (state.isBusy) return;
-
-  const service = dom.inputService.value.trim() || "checkout-api";
-  const commit_sha = dom.inputCommit.value.trim() || "a1b2c3d";
-  const error_message = dom.inputError.value.trim();
   const stack_trace = dom.inputTrace.value.trim();
-
-  if (!error_message && !stack_trace) {
-    showToast("Paste a stack trace or enter an error message first.", "warn");
-    dom.inputTrace.focus();
-    return;
+  const error_message = dom.inputError.value.trim();
+  if (!stack_trace && !error_message) {
+    showToast("Paste an error or pick a sample bug first.", "error");
+    return dom.inputTrace.focus();
   }
 
   state.isBusy = true;
   dom.btnSubmitTrace.disabled = true;
   dom.btnSubmitTrace.textContent = "Analyzing…";
-  setPipelineStage("trace_received", "active");
-
-  const payload = {
-    service,
-    error_message: error_message || stack_trace.split(/\r?\n/)[0] || "Production crash",
-    stack_trace,
-    commit_sha,
-    source: "dashboard_paste",
-    timestamp: new Date().toISOString(),
-  };
-
   try {
-    setPipelineStage("analysing_commit", "active");
     const incident = await fetchJson("/api/webhook-crash", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        service: dom.inputService.value.trim() || "demo-shop-victim",
+        commit_sha: dom.inputCommit.value.trim() || "a1b2c3d",
+        error_message: error_message || stack_trace.split(/\r?\n/)[0] || "App error",
+        stack_trace,
+        source: "dashboard_paste",
+        timestamp: new Date().toISOString(),
+      }),
     });
-
     const saved = upsertIncidentLocal(incident);
-    if (!saved) throw new Error("Incident response missing incident_id.");
-
+    if (!saved) throw new Error("Missing details.");
     state.selectedId = saved.incident_id;
     state.seenIds.add(saved.incident_id);
-    setStorageBadge(state.apiAvailable ? state.storageMode : "memory");
-    setPipelineStage("analysing_commit", "done");
+    state.lastSpokenText = saved.spoken_alert;
+    setPasteOpen(false);
     renderAll();
-
-    showToast(
-      saved.is_duplicate
-        ? `Duplicate crash logged (×${saved.occurrence_count}): ${saved.file_path}:${saved.line_number}`
-        : `Triaged ${saved.file_path}:${saved.line_number}`,
-      "success"
-    );
-
-    onNewIncidentArrived(saved);
+    showToast(`Found: ${getFriendlyTitle(saved)}`, "success");
+    if (state.isArmed) speakText(saved.spoken_alert);
   } catch (err) {
-    setPipelineStage("analysing_commit", "error");
-    showToast(`Could not analyze trace: ${err.message}`, "error", 5500);
+    showToast(err.message || "Could not analyze error.", "error", 4500);
   } finally {
     state.isBusy = false;
     dom.btnSubmitTrace.disabled = false;
-    dom.btnSubmitTrace.textContent = "Analyze Stack Trace";
+    dom.btnSubmitTrace.textContent = "Find Problem";
   }
 }
 
-/* ---------- Draft PR & Notify (POST /api/draft-pr) ---------- */
+/* ---------- Draft PR ---------- */
 
-async function draftPrForSelected({ action = "draft_pr", notifyTeam = true } = {}) {
+async function draftPr({ action = "draft_pr", notifyTeam = true } = {}) {
   const inc = getSelectedIncident();
-  if (!inc) {
-    showToast("Select an incident before drafting a PR.", "warn");
-    return null;
-  }
-
-  if (action === "draft_pr" && inc.status === "pr_drafted" && inc.pr_url) {
-    showToast("PR is already drafted for this incident.", "info", 3000);
-    return inc;
-  }
-
+  if (!inc) return showToast("Pick a problem first.", "error");
+  if (action === "draft_pr" && inc.status === "pr_drafted" && inc.pr_url) return inc;
   if (state.isBusy) return null;
+
   state.isBusy = true;
   dom.btnDraftPr.disabled = true;
-  dom.btnDraftPr.textContent = action === "notify_only" ? "Notifying…" : "Drafting PR…";
-  setPipelineStage("drafting_pr", "active");
-
+  dom.btnDraftPr.textContent = action === "notify_only" ? "Sending…" : "Drafting…";
   try {
     const data = await fetchJson("/api/draft-pr", {
       method: "POST",
@@ -1378,7 +822,6 @@ async function draftPrForSelected({ action = "draft_pr", notifyTeam = true } = {
         notify_team: Boolean(notifyTeam),
       }),
     });
-
     const updated = upsertIncidentLocal({
       ...inc,
       status: data.status || (action === "notify_only" ? "notified" : "pr_drafted"),
@@ -1388,177 +831,610 @@ async function draftPrForSelected({ action = "draft_pr", notifyTeam = true } = {
       team_notified: Boolean(data.team_notified),
       notify_channel: data.notify_channel || inc.notify_channel,
     });
-
-    setPipelineStage("drafting_pr", "done");
     renderAll();
-
-    if (action === "notify_only") {
-      showToast(
-        `Team alerted${updated.notify_channel ? ` on ${updated.notify_channel}` : ""}.`,
-        "success"
-      );
-    } else {
-      const prLabel = updated.pr_number ? `PR #${updated.pr_number}` : "Draft PR";
-      const pingText = updated.team_notified ? " and team notified" : "";
-      showToast(`${prLabel} ready${pingText}!`, "success");
-    }
-
+    showToast(
+      action === "notify_only"
+        ? (updated.team_notified ? "Team notified!" : "No team webhook configured yet.")
+        : "Fix draft ready!",
+      action === "notify_only" && !updated.team_notified ? "info" : "success"
+    );
     return updated;
   } catch (err) {
-    setPipelineStage("drafting_pr", "error");
-    showToast(`Draft PR failed: ${err.message}`, "error", 5500);
+    showToast(err.message || "Draft PR failed.", "error", 4500);
     return null;
   } finally {
     state.isBusy = false;
-    renderActiveDetail();
+    renderDetail();
   }
 }
 
-/* ---------- Core UI Event Listeners (Filter, Paste, Draft PR, Copy) ---------- */
+/* ---------- Audio / TTS ---------- */
 
-function bindCoreEvents() {
-  for (const tab of dom.filterTabs) {
-    tab.addEventListener("click", () => {
-      state.filter = tab.dataset.filter || "all";
-      for (const other of dom.filterTabs) {
-        const active = other === tab;
-        other.classList.toggle("is-active", active);
-        other.setAttribute("aria-selected", String(active));
+function stopAudio() {
+  try { dom.ttsAudio.pause(); dom.ttsAudio.currentTime = 0; } catch {}
+  if (state.currentAudioUrl) {
+    URL.revokeObjectURL(state.currentAudioUrl);
+    state.currentAudioUrl = null;
+  }
+  if ("speechSynthesis" in window) {
+    try { window.speechSynthesis.cancel(); } catch {}
+  }
+  dom.btnStopAudio.hidden = true;
+}
+
+function toggleSound() {
+  state.isArmed = !state.isArmed;
+  dom.btnArmMode.classList.toggle("is-armed", state.isArmed);
+  dom.btnArmMode.setAttribute("aria-pressed", String(state.isArmed));
+  dom.armLabel.textContent = state.isArmed ? "Sound On" : "Sound Off";
+  if (state.isArmed) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        if (!state.audioCtx) state.audioCtx = new AC();
+        if (state.audioCtx.state === "suspended") state.audioCtx.resume().catch(() => {});
       }
-      renderIncidentFeed();
+    } catch {}
+    const inc = getSelectedIncident();
+    showToast("Sound alerts on.", "success", 2000);
+    if (inc) speakText(inc.spoken_alert);
+  } else {
+    stopAudio();
+    showToast("Sound alerts off.", "info", 1800);
+  }
+}
+
+function b64ToBlob(b64, mimeType) {
+  const clean = String(b64 || "").replace(/^data:[^;]+;base64,/, "").trim();
+  const bin = atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mimeType || "audio/wav" });
+}
+
+function fallbackSpeak(text) {
+  return new Promise((resolve) => {
+    if (!("speechSynthesis" in window)) return resolve(false);
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = state.languageHint === "hi-IN" ? "hi-IN" : "en-IN";
+      u.onend = () => { dom.btnStopAudio.hidden = true; resolve(true); };
+      u.onerror = () => { dom.btnStopAudio.hidden = true; resolve(false); };
+      dom.btnStopAudio.hidden = false;
+      window.speechSynthesis.speak(u);
+    } catch { resolve(false); }
+  });
+}
+
+async function speakText(text) {
+  const clean = String(text || "").trim();
+  if (!clean) return false;
+  stopAudio();
+  state.lastSpokenText = clean;
+  dom.btnStopAudio.hidden = false;
+  try {
+    const data = await fetchJson(
+      "/api/voice-tts",
+      {
+        method: "POST",
+        body: JSON.stringify({ text: clean, language_code: state.languageHint, voice_id: DEFAULT_TTS_VOICE }),
+      },
+      TTS_TIMEOUT_MS
+    );
+    if (!data.audio_base64) throw new Error("No audio.");
+    state.currentAudioUrl = URL.createObjectURL(b64ToBlob(data.audio_base64, data.mime_type));
+    dom.ttsAudio.src = state.currentAudioUrl;
+    await new Promise((resolve, reject) => {
+      dom.ttsAudio.onended = () => { dom.btnStopAudio.hidden = true; resolve(); };
+      dom.ttsAudio.onerror = () => reject(new Error("Audio error."));
+      const p = dom.ttsAudio.play();
+      if (p?.catch) p.catch(reject);
     });
+    return true;
+  } catch {
+    return fallbackSpeak(clean);
+  }
+}
+
+/* ---------- Voice Loop ---------- */
+
+function showVoiceFeedback(tag, text, provider = "") {
+  dom.voiceFeedback.hidden = false;
+  dom.intentBadge.textContent = tag;
+  dom.transcriptText.textContent = text;
+  if (provider) {
+    dom.sttProviderBadge.textContent = provider;
+    dom.sttProviderBadge.hidden = false;
+  } else {
+    dom.sttProviderBadge.hidden = true;
+  }
+}
+
+function setPttState(mode, hint) {
+  dom.btnPtt.classList.remove("is-recording", "is-processing");
+  dom.btnPtt.setAttribute("aria-pressed", String(mode === "recording"));
+  if (mode === "recording") {
+    dom.btnPtt.classList.add("is-recording");
+    dom.pttTitle.textContent = "Listening…";
+    dom.pttTimer.textContent = hint || "Recording 0:00 / 0:30";
+  } else if (mode === "processing") {
+    dom.btnPtt.classList.add("is-processing");
+    dom.pttTitle.textContent = "Working…";
+    dom.pttTimer.textContent = hint || "Understanding…";
+  } else {
+    dom.pttTitle.textContent = "Hold to Talk";
+    dom.pttTimer.innerHTML = hint || "Hold button or <kbd>Space</kbd> — say “Create the fix”";
+  }
+}
+
+function pickMime() {
+  if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return "";
+  return ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((m) =>
+    MediaRecorder.isTypeSupported(m)
+  ) || "";
+}
+
+function blobToB64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onloadend = () => {
+      const s = String(r.result || "");
+      resolve(s.includes(",") ? s.split(",").pop() : s);
+    };
+    r.onerror = () => reject(new Error("Could not read recording."));
+    r.readAsDataURL(blob);
+  });
+}
+
+function cleanupMic() {
+  if (state.recordTimerId) { window.clearInterval(state.recordTimerId); state.recordTimerId = null; }
+  if (state.recordMaxTimerId) { window.clearTimeout(state.recordMaxTimerId); state.recordMaxTimerId = null; }
+  if (state.mediaStream) { state.mediaStream.getTracks().forEach((t) => t.stop()); state.mediaStream = null; }
+  state.mediaRecorder = null;
+}
+
+async function processAudio(blob, mimeType) {
+  setPttState("processing", "Transcribing…");
+  try {
+    const audio_base64 = await blobToB64(blob);
+    if (audio_base64.length > MAX_AUDIO_BASE64_BYTES) throw new Error("Clip too long (max 4 MB).");
+    const stt = await fetchJson("/api/voice-stt", {
+      method: "POST",
+      body: JSON.stringify({
+        audio_base64,
+        mime_type: mimeType || "audio/webm",
+        language_hint: state.languageHint,
+        keyterms: state.useKeyterms ? DEFAULT_KEYTERMS : false,
+      }),
+    });
+    const transcript = String(stt.transcript || "").trim();
+    if (!transcript) throw new Error("No speech heard — try again.");
+    showVoiceFeedback("Thinking…", transcript, stt.provider_used || "");
+
+    const inc = getSelectedIncident();
+    const intent = await fetchJson("/api/voice-intent", {
+      method: "POST",
+      body: JSON.stringify({
+        transcript,
+        incident_id: inc?.incident_id || null,
+        file_path: inc?.file_path || null,
+        root_cause: inc?.root_cause || null,
+        unified_diff: inc?.unified_diff || null,
+      }),
+    });
+    const action = String(intent.action || "unknown");
+    const reply = String(intent.spoken_reply || "");
+    showVoiceFeedback(action.replaceAll("_", " "), intent.normalized_transcript || transcript, stt.provider_used || "");
+
+    if (action === "draft_pr") {
+      const res = await draftPr({ action: "draft_pr", notifyTeam: false });
+      if (res) await speakText(reply || "Fix draft ready.");
+    } else if (action === "draft_pr_and_notify") {
+      const res = await draftPr({ action: "draft_pr", notifyTeam: true });
+      if (res) await speakText(reply || "Fix created and team notified.");
+    } else if (action === "notify_team") {
+      const res = await draftPr({ action: "notify_only", notifyTeam: true });
+      if (res) await speakText(reply || "Team notified.");
+    } else if (action === "read_diff") {
+      await speakText(reply || inc?.root_cause || "No problem selected.");
+    } else if (action === "dismiss") {
+      if (inc) { upsertIncidentLocal({ ...inc, status: "dismissed" }); renderAll(); }
+      await speakText(reply || "Ignored.");
+    } else {
+      await speakText(reply || "Say create fix, explain it, or ignore it.");
+    }
+  } catch (err) {
+    showVoiceFeedback("Error", err.message || "Try again.");
+    showToast(err.message || "Voice error.", "error", 4200);
+  } finally {
+    setPttState("idle");
+  }
+}
+
+async function startMic() {
+  if (state.isRecording || state.isBusy) return;
+  if (!navigator.mediaDevices?.getUserMedia) return showToast("Mic unavailable — use the buttons.", "error", 3800);
+  stopAudio();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    state.mediaStream = stream;
+    state.recordChunks = [];
+    const mime = pickMime();
+    const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    state.activeMimeType = rec.mimeType || mime || "audio/webm";
+    state.mediaRecorder = rec;
+    state.recordStartedAt = Date.now();
+    state.isRecording = true;
+
+    rec.ondataavailable = (e) => { if (e.data?.size > 0) state.recordChunks.push(e.data); };
+    rec.onstop = () => {
+      const dur = Date.now() - state.recordStartedAt;
+      const chunks = state.recordChunks.slice();
+      const mimeType = state.activeMimeType;
+      state.isRecording = false;
+      cleanupMic();
+      if (dur < MIN_RECORD_MS || chunks.length === 0) return setPttState("idle", "Hold longer while speaking.");
+      processAudio(new Blob(chunks, { type: mimeType }), mimeType);
+    };
+
+    rec.start();
+    setPttState("recording", "Recording 0:00 / 0:30");
+    state.recordTimerId = window.setInterval(() => {
+      const s = Math.floor((Date.now() - state.recordStartedAt) / 1000);
+      dom.pttTimer.textContent = `Recording 0:${String(s).padStart(2, "0")} / 0:30`;
+    }, 250);
+    state.recordMaxTimerId = window.setTimeout(() => { if (state.isRecording) stopMic(); }, MAX_RECORD_MS);
+  } catch (err) {
+    cleanupMic();
+    state.isRecording = false;
+    setPttState("idle");
+    showToast(err.name === "NotAllowedError" ? "Mic blocked — tap Create Fix instead." : err.message, "error", 4000);
+  }
+}
+
+function stopMic() {
+  if (!state.isRecording || !state.mediaRecorder) return;
+  try {
+    if (state.mediaRecorder.state !== "inactive") state.mediaRecorder.stop();
+  } catch {
+    state.isRecording = false;
+    cleanupMic();
+    setPttState("idle");
+  }
+}
+
+function setLanguage(lang) {
+  state.languageHint = lang === "hi-IN" ? "hi-IN" : "en-IN";
+  for (const btn of dom.langButtons) {
+    const active = btn.dataset.lang === state.languageHint;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  saveState();
+}
+
+function setKeyterms(enabled) {
+  state.useKeyterms = Boolean(enabled);
+  dom.btnKeytermsToggle.textContent = state.useKeyterms ? "Word Boost: ON" : "Word Boost: OFF";
+  dom.btnKeytermsToggle.setAttribute("aria-pressed", String(state.useKeyterms));
+  dom.btnKeytermsToggle.className = state.useKeyterms ? "chip-btn is-on" : "chip-btn";
+  saveState();
+}
+
+function isTyping(el) {
+  const tag = (el?.tagName || "").toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el?.isContentEditable);
+}
+
+/* ---------- Interactive Step-by-Step Spotlight Tour ---------- */
+
+const TOUR_STEPS = [
+  {
+    page: "home",
+    selector: ".hero-center",
+    title: "Welcome to Errovia",
+    body: "When an app crashes, Errovia catches the error, explains what went wrong simply, and prepares a safe fix you control.",
+  },
+  {
+    page: "workspace",
+    selector: "#incident-feed",
+    title: "1. Pick a problem",
+    body: "Each pill here is a crash. Repeats are grouped together with a count (like ×2) so your screen stays calm.",
+  },
+  {
+    page: "workspace",
+    selector: ".summary-box",
+    title: "2. Read what happened",
+    body: "Errovia translates the crash into plain English here — no need to read messy logs or raw stack traces.",
+  },
+  {
+    page: "workspace",
+    selector: "#btn-draft-pr",
+    title: "3. Draft a safe fix (1 click)",
+    body: "Click here to create a reviewable fix on GitHub and notify your team. Nothing goes live until a human approves it.",
+  },
+  {
+    page: "workspace",
+    selector: "#btn-ptt",
+    title: "4. Or just speak",
+    body: "Hold this button (or press Space) and say “Create the fix” or “Haan PR draft kar do” in English or Hinglish.",
+  },
+  {
+    page: "workspace",
+    selector: "#btn-toggle-paste",
+    title: "5. Test any error anytime",
+    body: "Click + Add Error to paste any crash message or load a harmless practice bug. You're all set!",
+  },
+];
+
+let tourIndex = -1;
+
+function positionTourSpotlight() {
+  if (tourIndex < 0 || tourIndex >= TOUR_STEPS.length) return;
+  const step = TOUR_STEPS[tourIndex];
+  const target = document.querySelector(step.selector);
+  const pad = 8;
+
+  if (!target || target.offsetParent === null) {
+    dom.tourSpotlight.style.width = "0px";
+    dom.tourSpotlight.style.height = "0px";
+    dom.tourCard.style.transform = `translate(${Math.max(12, (window.innerWidth - dom.tourCard.offsetWidth) / 2)}px, ${Math.max(24, window.innerHeight * 0.28)}px)`;
+    return;
   }
 
-  dom.btnRefresh.addEventListener("click", () => {
-    pollIncidents({ manual: true });
+  const rect = target.getBoundingClientRect();
+  const x = Math.max(6, rect.left - pad);
+  const y = Math.max(6, rect.top - pad);
+  const w = Math.min(window.innerWidth - 12, rect.width + pad * 2);
+  const h = Math.min(window.innerHeight - 12, rect.height + pad * 2);
+
+  dom.tourSpotlight.style.transform = `translate(${x}px, ${y}px)`;
+  dom.tourSpotlight.style.width = `${w}px`;
+  dom.tourSpotlight.style.height = `${h}px`;
+
+  const cardW = Math.min(350, window.innerWidth - 24);
+  const cardH = dom.tourCard.offsetHeight || 190;
+  let cx = x;
+  if (cx + cardW > window.innerWidth - 12) cx = window.innerWidth - cardW - 12;
+  cx = Math.max(12, cx);
+
+  let cy = y + h + 14;
+  if (cy + cardH > window.innerHeight - 12) {
+    cy = y - cardH - 14;
+  }
+  if (cy < 12) {
+    cy = Math.max(12, Math.min(window.innerHeight - cardH - 12, y + h / 2 - cardH / 2));
+  }
+  dom.tourCard.style.transform = `translate(${cx}px, ${cy}px)`;
+}
+
+function renderTourStep() {
+  const step = TOUR_STEPS[tourIndex];
+  if (!step) return closeTour(true);
+
+  if (state.page !== step.page) {
+    setPage(step.page);
+  }
+  if (step.page === "workspace") {
+    dom.onboardingTip.hidden = true;
+    if (!dom.pasteDrawer.hidden) setPasteOpen(false);
+  }
+
+  dom.tourStepLabel.textContent = `Step ${tourIndex + 1} of ${TOUR_STEPS.length}`;
+  dom.tourTitle.textContent = step.title;
+  dom.tourBody.textContent = step.body;
+  dom.btnTourBack.disabled = tourIndex === 0;
+  dom.btnTourNext.textContent = tourIndex === TOUR_STEPS.length - 1 ? "Finish ✓" : "Next →";
+
+  dom.tourDots.innerHTML = "";
+  TOUR_STEPS.forEach((_, i) => {
+    const dot = document.createElement("span");
+    dot.className = "tour-dot";
+    if (i === tourIndex) dot.classList.add("is-active");
+    else if (i < tourIndex) dot.classList.add("is-done");
+    dom.tourDots.appendChild(dot);
   });
 
-  dom.btnSamplePayment.addEventListener("click", () => fillSampleCrash("payment"));
-  dom.btnSampleOrders.addEventListener("click", () => fillSampleCrash("orders"));
+  // Wait one frame for page switch layout before gliding spotlight.
+  window.requestAnimationFrame(() => {
+    const target = document.querySelector(step.selector);
+    if (target) target.scrollIntoView({ block: "center", behavior: "instant" });
+    window.requestAnimationFrame(positionTourSpotlight);
+  });
+}
 
+function startTour(index = 0) {
+  tourIndex = Math.max(0, Math.min(index, TOUR_STEPS.length - 1));
+  dom.tourOverlay.hidden = false;
+  renderTourStep();
+}
+
+function closeTour(markDone = true) {
+  tourIndex = -1;
+  dom.tourOverlay.hidden = true;
+  if (markDone) {
+    try { localStorage.setItem(TOUR_KEY, "1"); } catch {}
+    showToast("You're ready — try clicking any problem!", "success", 2600);
+  }
+}
+
+/* ---------- Wire Events ---------- */
+
+function bindEvents() {
+  for (const el of dom.pageTargets) {
+    el.addEventListener("click", () => setPage(el.dataset.pageTarget));
+  }
+
+  dom.btnHeroOpen.addEventListener("click", () => {
+    let seenTour = false;
+    try { seenTour = localStorage.getItem(TOUR_KEY) === "1"; } catch {}
+    if (!seenTour) {
+      startTour(0);
+    } else {
+      setPage("workspace");
+    }
+  });
+  dom.btnStartTour.addEventListener("click", () => startTour(0));
+  dom.btnGuideTour.addEventListener("click", () => startTour(0));
+  dom.btnTourSkip.addEventListener("click", () => closeTour(true));
+  dom.btnTourBack.addEventListener("click", () => {
+    if (tourIndex > 0) { tourIndex -= 1; renderTourStep(); }
+  });
+  dom.btnTourNext.addEventListener("click", () => {
+    if (tourIndex >= TOUR_STEPS.length - 1) closeTour(true);
+    else { tourIndex += 1; renderTourStep(); }
+  });
+  window.addEventListener("resize", () => {
+    if (tourIndex >= 0) positionTourSpotlight();
+  }, { passive: true });
+
+  dom.btnThemeToggle.addEventListener("click", () => {
+    applyTheme(state.theme === "light" ? "dark" : "light");
+  });
+
+  dom.btnHideTip.addEventListener("click", () => {
+    dom.onboardingTip.hidden = true;
+    try { localStorage.setItem(TIP_KEY, "1"); } catch {}
+  });
+
+  dom.btnTryCheckout.addEventListener("click", () => {
+    setPage("workspace");
+    setPasteOpen(true);
+    loadSample("payment");
+  });
+
+  dom.btnArmMode.addEventListener("click", toggleSound);
+  dom.btnRefresh.addEventListener("click", () => pollIncidents({ manual: true }));
+  dom.btnTogglePaste.addEventListener("click", () => setPasteOpen(dom.pasteDrawer.hidden));
+  dom.btnClosePaste.addEventListener("click", () => setPasteOpen(false));
+  dom.btnSamplePayment.addEventListener("click", () => loadSample("payment"));
+  dom.btnSampleOrders.addEventListener("click", () => loadSample("orders"));
   dom.btnClearTrace.addEventListener("click", () => {
-    dom.inputError.value = "";
     dom.inputTrace.value = "";
+    dom.inputError.value = "";
     dom.inputTrace.focus();
   });
-
   dom.pasteForm.addEventListener("submit", handlePasteSubmit);
 
-  dom.btnDraftPr.addEventListener("click", () => {
-    draftPrForSelected({ action: "draft_pr", notifyTeam: true });
+  dom.btnDraftPr.addEventListener("click", () => draftPr({ action: "draft_pr", notifyTeam: true }));
+  dom.btnNotifyOnly.addEventListener("click", () => draftPr({ action: "notify_only", notifyTeam: true }));
+  dom.btnReplayAudio.addEventListener("click", () => {
+    const t = state.lastSpokenText || getSelectedIncident()?.spoken_alert || "";
+    if (t) speakText(t);
   });
-
-  dom.btnArmMode.addEventListener("click", toggleArmMode);
-
-  dom.btnReplayAudio.addEventListener("click", replayLastBriefing);
-
-  dom.btnStopAudio.addEventListener("click", stopSpeaking);
-
-  dom.chipDraftNotify.addEventListener("click", () => handleQuickChip("draft_pr_and_notify"));
-  dom.chipExplain.addEventListener("click", () => handleQuickChip("read_diff"));
-  dom.chipDismiss.addEventListener("click", () => handleQuickChip("dismiss"));
-
-  for (const btn of dom.langButtons) {
-    btn.addEventListener("click", () => setLanguageHint(btn.dataset.lang));
-  }
-
-  dom.btnPtt.addEventListener("pointerdown", (event) => {
-    event.preventDefault();
-    startRecording();
+  dom.btnStopAudio.addEventListener("click", stopAudio);
+  dom.chipExplain.addEventListener("click", () => {
+    const inc = getSelectedIncident();
+    if (!inc) return;
+    showVoiceFeedback("Explain simply", inc.root_cause);
+    speakText(inc.root_cause);
   });
-  dom.btnPtt.addEventListener("pointerup", stopRecording);
-  dom.btnPtt.addEventListener("pointercancel", stopRecording);
-  dom.btnPtt.addEventListener("pointerleave", () => {
-    if (state.isRecording) stopRecording();
+  dom.chipDismiss.addEventListener("click", () => {
+    const inc = getSelectedIncident();
+    if (!inc || state.isBusy) return;
+    upsertIncidentLocal({ ...inc, status: "dismissed" });
+    renderAll();
+    showToast("Ignored.", "info", 2000);
   });
-
-  document.addEventListener("keydown", (event) => {
-    if (event.code === "Escape") {
-      clearToasts();
-      if (state.isRecording) stopRecording();
-      stopSpeaking();
-      return;
-    }
-
-    if (isTypingTarget(event.target)) return;
-
-    if (event.code === "Space" && !event.repeat) {
-      event.preventDefault();
-      state.spaceHeld = true;
-      startRecording();
-      return;
-    }
-
-    if ((event.key === "r" || event.key === "R") && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      event.preventDefault();
-      replayLastBriefing();
-    }
-  });
-
-  window.addEventListener("unhandledrejection", (event) => {
-    const msg = event?.reason?.message || "Unexpected dashboard error.";
-    showToast(`Recoverable error: ${msg}`, "error", 4500);
-  });
-
-  document.addEventListener("keyup", (event) => {
-    if (event.code === "Space" && state.spaceHeld) {
-      event.preventDefault();
-      state.spaceHeld = false;
-      stopRecording();
-    }
-  });
-
   dom.btnCopyDiff.addEventListener("click", async () => {
     const inc = getSelectedIncident();
-    if (!inc || !inc.unified_diff) {
-      showToast("No diff available to copy.", "warn");
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(inc.unified_diff);
-      showToast("Unified diff copied to clipboard.", "success", 2500);
-    } catch {
-      showToast("Clipboard unavailable — select diff text manually.", "warn");
-    }
+    if (!inc?.unified_diff) return;
+    try { await navigator.clipboard.writeText(inc.unified_diff); showToast("Copied!", "success", 1800); }
+    catch { showToast("Copy manually.", "error"); }
   });
 
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
-      pollIncidents({ manual: false });
+  for (const btn of dom.langButtons) {
+    btn.addEventListener("click", () => setLanguage(btn.dataset.lang));
+  }
+  dom.btnPtt.addEventListener("pointerdown", (e) => { e.preventDefault(); startMic(); });
+  dom.btnPtt.addEventListener("pointerup", stopMic);
+  dom.btnPtt.addEventListener("pointercancel", stopMic);
+  dom.btnPtt.addEventListener("pointerleave", () => { if (state.isRecording) stopMic(); });
+  dom.btnKeytermsToggle.addEventListener("click", () => setKeyterms(!state.useKeyterms));
+
+  document.addEventListener("keydown", (e) => {
+    if (tourIndex >= 0) {
+      if (e.code === "Escape") { closeTour(true); return; }
+      if (e.code === "ArrowRight" || e.code === "Enter") {
+        e.preventDefault();
+        if (tourIndex >= TOUR_STEPS.length - 1) closeTour(true);
+        else { tourIndex += 1; renderTourStep(); }
+        return;
+      }
+      if (e.code === "ArrowLeft" && tourIndex > 0) {
+        e.preventDefault();
+        tourIndex -= 1;
+        renderTourStep();
+        return;
+      }
+      return;
     }
+    if (e.code === "Escape") {
+      if (state.isRecording) stopMic();
+      stopAudio();
+      if (!dom.pasteDrawer.hidden) setPasteOpen(false);
+      return;
+    }
+    if (state.page === "workspace" && e.code === "Space" && !e.repeat && !isTyping(e.target)) {
+      e.preventDefault();
+      state.spaceHeld = true;
+      startMic();
+    }
+  });
+  document.addEventListener("keyup", (e) => {
+    if (e.code === "Space" && state.spaceHeld) {
+      e.preventDefault();
+      state.spaceHeld = false;
+      stopMic();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) pollIncidents({ manual: false });
+  });
+  window.addEventListener("unhandledrejection", (e) => {
+    showToast(e?.reason?.message || "Something went wrong.", "error", 3600);
   });
 }
 
-function initDashboard() {
-  const restored = loadStateFromStorage();
+/* ---------- Init ---------- */
+
+function init() {
+  // Crisp White default unless the user explicitly toggled dark before.
+  let savedTheme = "light";
+  try {
+    const t = localStorage.getItem(THEME_KEY);
+    if (t === "dark" || t === "light") savedTheme = t;
+    if (localStorage.getItem(TIP_KEY) === "1") dom.onboardingTip.hidden = true;
+  } catch {}
+  applyTheme(savedTheme);
+
+  const restored = loadState();
   if (!restored) {
-    // Seed one preview incident so the console renders immediately on first load.
     upsertIncidentLocal(SAMPLE_CRASHES.payment.preview);
     state.selectedId = SAMPLE_CRASHES.payment.preview.incident_id;
     state.seenIds.add(state.selectedId);
     setStorageBadge("demo-preview");
   } else if (!state.selectedId && state.incidents.length > 0) {
     state.selectedId = state.incidents[0].incident_id;
-    setStorageBadge("local-cache");
+    setStorageBadge("demo-preview");
   }
 
-  bindCoreEvents();
-  setLanguageHint(state.languageHint);
+  setLanguage(state.languageHint);
+  setKeyterms(state.useKeyterms);
+  bindEvents();
   renderAll();
-  setPipelineStage("trace_received", "done");
+  startAsciiBackdrop();
 
-  // Preload briefing copy from the active incident so Replay works right away.
-  const initialIncident = getSelectedIncident();
-  if (initialIncident) {
-    state.lastSpokenText = initialIncident.spoken_alert;
-    state.lastSpokenLang = state.languageHint;
-    dom.briefingText.textContent = initialIncident.spoken_alert;
-    dom.btnReplayAudio.disabled = false;
-  }
+  const inc = getSelectedIncident();
+  if (inc) state.lastSpokenText = inc.spoken_alert;
 
-  // Sync with backend immediately, then keep polling for live /demo-store/ crashes.
+  const hash = window.location.hash.replace(/^#/, "");
+  setPage(dom.pages[hash] ? hash : "home");
+
   pollIncidents({ manual: false });
-  startPolling();
+  state.pollTimerId = window.setInterval(() => pollIncidents({ manual: false }), POLL_INTERVAL_MS);
+  state.syncClockTimerId = window.setInterval(updateSyncText, 10000);
 }
 
-initDashboard();
+init();
