@@ -1187,7 +1187,7 @@ const TOUR_STEPS = [
     page: "workspace",
     selector: ".summary-box",
     title: "2. Read what happened",
-    body: "Errovia translates the crash into plain English here — no need to read messy logs or raw stack traces.",
+    body: "Errovia translates the crash into plain English here — no need to dig through messy logs or raw stack traces.",
   },
   {
     page: "workspace",
@@ -1203,9 +1203,21 @@ const TOUR_STEPS = [
   },
   {
     page: "workspace",
+    selector: 'a.nav-item[href="review.html"]',
+    title: "5. Review any public repo",
+    body: "Open Reviewer (Demo-Dull-Bot) to scan any public GitHub repo, get up to 3 grouped issue suggestions, review incoming PRs, and approve or reject merges.",
+  },
+  {
+    page: "workspace",
+    selector: '.nav-right a[href="review.html?demo=1"]',
+    title: "6. Fast Demo & Alerts",
+    body: "Use the Demo button for an instant 1-click test without pasting links. Inside Reviewer, open Connect Alerts to link Telegram (@erroviabot) or paste a Discord webhook.",
+  },
+  {
+    page: "workspace",
     selector: "#btn-toggle-paste",
-    title: "5. Test any error anytime",
-    body: "Click + Add Error to paste any crash message or load a harmless practice bug. You're all set!",
+    title: "7. Test any error anytime",
+    body: "Click + Add Error to paste any crash message or load a sample bug. You can replay this tour anytime with ? Tour!",
   },
 ];
 
@@ -1313,6 +1325,8 @@ function bindEvents() {
     let seenTour = false;
     try { seenTour = localStorage.getItem(TOUR_KEY) === "1"; } catch {}
     if (!seenTour) {
+      // Strictly one-time trigger: mark seen immediately so future clicks open the app directly.
+      try { localStorage.setItem(TOUR_KEY, "1"); } catch {}
       startTour(0);
     } else {
       setPage("workspace");
