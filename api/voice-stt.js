@@ -4,15 +4,20 @@
  * Locked Request:  { audio_base64, mime_type, language_hint, keyterms }
  * Locked Response: { transcript, detected_language, provider_used }
  *
- * Sprint 1: Stub returning the exact locked JSON shape with 4 MB guard.
- * Sprint 2: Will swap stub for live Gnani Prisma v3.0 (POST /stt/v3).
+ * Sprint 2: Live Gnani Prisma v3.0 STT (POST https://api.vachana.ai/stt/v3)
+ * with multipart FormData + Blob, chrome/safari MIME handling, 4 MB guard,
+ * transliterate output style, and keyterms ON/OFF support.
+ *
+ * Tip: Send `keyterms: false` (or `[]`) to test accuracy with keyterms OFF,
+ * or omit `keyterms` to load defaults from public/demo-data/keyterms.json.
  */
 
 import {
   decodeBase64Audio,
   guardPostRequest,
-  loadDefaultKeyterms,
-  readJsonBody
+  readJsonBody,
+  resolveKeyterms,
+  transcribeWithGnaniStt
 } from "./_lib/voice.js";
 
 export default async function handler(req, res) {
@@ -23,34 +28,47 @@ export default async function handler(req, res) {
     const {
       audio_base64,
       mime_type = "audio/webm",
-      language_hint = "en-IN",
-      keyterms
+      language_hint = "indic-auto",
+      keyterms,
+      output_style
     } = body;
 
-    // Validate base64 audio and enforce the 4 MB Vercel safety cap.
-    if (audio_base64) {
-      decodeBase64Audio(audio_base64);
+    // Require audio_base64 when calling live Gnani STT; still enforce 4 MB limit.
+    if (!audio_base64) {
+      if (!process.env.GNANI_API_KEY) {
+        return res.status(200).json({
+          transcript: "Yes, draft a PR and notify the team.",
+          detected_language: language_hint || "en-IN",
+          provider_used: "stub-no-key"
+        });
+      }
+      return res.status(400).json({
+        error: "audio_base64 is required for live speech-to-text."
+      });
     }
 
-    // Load default keyterms now so Sprint 2 can pass them straight to Prisma v3.0.
-    const activeKeyterms =
-      Array.isArray(keyterms) && keyterms.length > 0
-        ? keyterms
-        : await loadDefaultKeyterms();
+    const audioBuffer = decodeBase64Audio(audio_base64);
+    const activeKeyterms = await resolveKeyterms(keyterms);
 
-    // Validate MIME compatibility note for Chrome (webm), Safari/iOS (mp4), and WAV.
-    void mime_type;
-    void activeKeyterms;
+    const result = await transcribeWithGnaniStt({
+      audioBuffer,
+      mimeType: mime_type,
+      languageHint: language_hint,
+      keyterms: activeKeyterms,
+      outputStyle: output_style
+    });
 
+    // Return exact locked JSON response shape.
     return res.status(200).json({
-      transcript: "Yes, draft a PR and notify the team.",
-      detected_language: language_hint || "en-IN",
-      provider_used: "stub"
+      transcript: result.transcript,
+      detected_language: result.detected_language,
+      provider_used: result.provider_used
     });
   } catch (err) {
-    const status = /4 MB/.test(err.message) ? 413 : 400;
+    const status = err.status || (/4 MB/.test(err.message) ? 413 : 400);
     return res.status(status).json({
-      error: err.message || "Invalid STT request."
+      error: err.message || "STT request failed.",
+      ...(err.upstreamStatus ? { upstream_status: err.upstreamStatus } : {})
     });
   }
 }
