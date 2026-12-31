@@ -45,6 +45,15 @@
 
       <!-- Header Controls -->
       <div class="topbar-actions">
+        <a
+          href="/demo-store/"
+          class="btn btn-ghost btn-xs demo-store-link"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Open simulated checkout storefront to fire a live crash"
+        >
+          Demo Store ↗
+        </a>
         <span id="storage-pill" class="badge badge-storage" title="Incident storage source">
           Syncing…
         </span>
@@ -73,6 +82,10 @@
               <span id="incident-count" class="count-chip">0</span>
             </div>
             <div class="panel-tools">
+              <span id="poll-indicator" class="poll-indicator" title="Auto-polling /api/incidents">
+                <span class="poll-dot" aria-hidden="true"></span>
+                <span id="last-synced-text">Waiting…</span>
+              </span>
               <button
                 id="btn-refresh"
                 class="btn btn-ghost btn-xs"
@@ -116,8 +129,8 @@
                   id="input-service"
                   name="service"
                   type="text"
-                  placeholder="checkout-api"
-                  value="checkout-api"
+                  placeholder="demo-shop-victim"
+                  value="demo-shop-victim"
                   autocomplete="off"
                 />
               </label>
@@ -226,6 +239,9 @@
                 <button id="btn-draft-pr" class="btn btn-success" type="button">
                   Draft PR &amp; Notify
                 </button>
+                <button id="btn-notify-only" class="btn btn-secondary btn-sm" type="button" title="Alert the team without opening a new PR">
+                  Notify Only
+                </button>
                 <a
                   id="detail-pr-link"
                   class="btn btn-pr-link"
@@ -240,6 +256,17 @@
                   Team notified
                 </span>
               </div>
+            </div>
+
+            <!-- Drafted PR / Alert Metadata Strip (shown after PR or team alert) -->
+            <div id="detail-pr-meta" class="pr-meta-strip" hidden>
+              <span id="detail-branch-wrap" hidden>
+                Branch: <code id="detail-branch-name">—</code>
+              </span>
+              <span id="detail-channel-wrap" hidden>
+                Channel: <strong id="detail-channel-name">—</strong>
+              </span>
+              <span id="detail-alert-state" class="badge badge-subtle" hidden>—</span>
             </div>
 
             <!-- Root Cause Explanation -->
@@ -272,9 +299,20 @@
               <span class="voice-hint">Hold button or <kbd>Space</kbd> • Max 30s (&lt;4 MB)</span>
             </div>
 
-            <div class="lang-toggle" role="group" aria-label="Voice language hint">
-              <button class="lang-btn is-active" data-lang="en-IN" type="button" aria-pressed="true">EN</button>
-              <button class="lang-btn" data-lang="hi-IN" type="button" aria-pressed="false">Hinglish</button>
+            <div class="voice-controls-right">
+              <button
+                id="btn-keyterms-toggle"
+                class="btn btn-ghost btn-xs keyterms-toggle is-on"
+                type="button"
+                aria-pressed="true"
+                title="Toggle domain keyterms sent to Gnani Prisma v3.0 STT"
+              >
+                Keyterms: ON
+              </button>
+              <div class="lang-toggle" role="group" aria-label="Voice language hint">
+                <button class="lang-btn is-active" data-lang="en-IN" type="button" aria-pressed="true">EN</button>
+                <button class="lang-btn" data-lang="hi-IN" type="button" aria-pressed="false">Hinglish</button>
+              </div>
             </div>
           </div>
 
@@ -302,7 +340,10 @@
 
             <div class="transcript-box" aria-live="polite">
               <div class="transcript-header">
-                <span>Live Transcript</span>
+                <span class="transcript-header-left">
+                  <span>Live Transcript</span>
+                  <span id="stt-provider-badge" class="badge badge-subtle" hidden>—</span>
+                </span>
                 <span id="intent-badge" class="badge badge-subtle">No command</span>
               </div>
               <p id="transcript-text" class="transcript-text">
