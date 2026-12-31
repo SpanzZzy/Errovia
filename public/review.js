@@ -3,6 +3,8 @@
  * Mounted cleanly inside #ws-pane-reviewer in public/index.html.
  */
 
+import { bytesToBase64, startWavRecorder } from "./wav-recorder.js";
+
 const HISTORY_KEY = "demodullbot_history_v1";
 const ALERTS_KEY = "demodullbot_alerts_v1";
 
@@ -509,30 +511,27 @@ export function initReviewer({ notify, onStateChange }) {
     }
   }
 
-  function bytesToBase64(uint8) {
-    let bin = "";
-    const chunk = 0x8000;
-    for (let i = 0; i < uint8.length; i += chunk) {
-      bin += String.fromCharCode(...uint8.subarray(i, i + chunk));
-    }
-    return btoa(bin);
-  }
-
   let liveSpeechRec = null;
+  let activeWavRec = null;
+  let activeSpeechCleanup = null;
 
   async function toggleVoicePrompt() {
     if (state.isRecording) {
+      state.isRecording = false;
       try { liveSpeechRec?.stop(); } catch {}
-      try { state.recorder?.stop(); } catch {}
+      const captured = activeWavRec?.stop();
+      activeWavRec = null;
+      const finish = activeSpeechCleanup;
+      activeSpeechCleanup = null;
+      if (finish) await finish(captured);
       return;
     }
 
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     const basePrompt = el.repoPrompt.value.trim();
     let liveTranscript = "";
-    let recStream = null;
 
-    // 1. Start live browser SpeechRecognition for instant real-time captions & resilient fallback
+    // 1. Start live browser SpeechRecognition when available (Brave disables Google's cloud endpoint, so Gnani WAV handles Brave natively)
     if (SpeechRec) {
       try {
         liveSpeechRec = new SpeechRec();
@@ -556,37 +555,23 @@ export function initReviewer({ notify, onStateChange }) {
       }
     }
 
-    // 2. Also record audio for Gnani Prisma v3.0 STT (supports English + Hinglish)
+    // 2. Record clean 16 kHz mono PCM WAV — natively supported by Gnani Prisma v3.0 across all browsers
     try {
-      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      state.chunks = [];
-      const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
-      const mimeType = candidates.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
-      const rec = mimeType ? new MediaRecorder(recStream, { mimeType }) : new MediaRecorder(recStream);
-      const actualMime = (rec.mimeType || mimeType || "audio/webm").split(";")[0];
-
-      state.recorder = rec;
+      activeWavRec = await startWavRecorder();
       state.isRecording = true;
       el.btnVoice.classList.add("is-recording");
       el.voiceLabel.textContent = "Listening… Tap to Stop";
 
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) state.chunks.push(ev.data);
-      };
-      rec.onstop = async () => {
-        try { liveSpeechRec?.stop(); } catch {}
-        recStream?.getTracks().forEach((t) => t.stop());
-        state.isRecording = false;
+      activeSpeechCleanup = async (captured) => {
         el.btnVoice.classList.remove("is-recording");
         el.voiceLabel.textContent = "Transcribing…";
-
         try {
-          const blob = new Blob(state.chunks, { type: actualMime });
-          if (blob.size < 400) {
+          const blob = captured?.blob;
+          if (!blob || blob.size < 800 || (captured?.durationMs || 0) < 250) {
             if (liveTranscript) {
               toast("Transcribed via browser speech!", "success");
             } else {
-              toast("No speech detected — try speaking a little closer to your mic.", "info");
+              toast("No speech detected — tap Speak Prompt and talk a bit longer.", "info");
             }
             return;
           }
@@ -596,7 +581,7 @@ export function initReviewer({ notify, onStateChange }) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               audio_base64: b64,
-              mime_type: actualMime,
+              mime_type: "audio/wav",
               language_hint: "indic-auto",
               keyterms: false,
             }),
@@ -627,10 +612,11 @@ export function initReviewer({ notify, onStateChange }) {
           el.voiceLabel.textContent = "Speak Prompt";
         }
       };
-      rec.start(250);
     } catch {
       try { liveSpeechRec?.stop(); } catch {}
       state.isRecording = false;
+      activeWavRec = null;
+      activeSpeechCleanup = null;
       el.btnVoice.classList.remove("is-recording");
       el.voiceLabel.textContent = "Speak Prompt";
       toast("Microphone permission denied.", "error");
