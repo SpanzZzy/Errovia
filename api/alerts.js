@@ -109,6 +109,7 @@ export default async function handler(req, res) {
     const stored = token ? getLinkStore().get(token) : null;
     return res.status(200).json({
       telegram_configured: Boolean(getBotToken() && botUsername),
+      discord_configured: Boolean(String(process.env.TEAM_WEBHOOK_URL || "").trim()),
       bot_username: botUsername || null,
       linked: Boolean(stored?.chat_id),
       chat_id: stored?.chat_id || null,
@@ -232,6 +233,34 @@ export default async function handler(req, res) {
         return res.status(502).json({ error: sent.error || "Could not send Discord test alert." });
       }
       return res.status(200).json({ ok: true, message: "Test alert sent to Discord!" });
+    }
+
+    // 4b. Test & validate linked Telegram chat
+    if (action === "test_telegram") {
+      if (!getBotToken()) {
+        return res.status(503).json({ error: "TELEGRAM_BOT_TOKEN is not configured." });
+      }
+      const linkToken = String(body.telegram_token || "").trim();
+      const explicitChatId = String(body.telegram_chat_id || "").trim();
+      const storedChatId = linkToken ? store.get(linkToken)?.chat_id : null;
+      const chatId = explicitChatId || storedChatId || String(process.env.TELEGRAM_CHAT_ID || "").trim();
+
+      if (!chatId) {
+        return res.status(400).json({
+          error: "No linked Telegram chat found. Link @erroviabot first or provide telegram_chat_id."
+        });
+      }
+
+      const sent = await sendTelegramMessage(
+        chatId,
+        repoUrl
+          ? `Errovia Alerts Connected\n\nThis chat will now receive alerts for ${repoUrl}.`
+          : "Errovia Alerts Connected\n\nThis Telegram chat is now linked to Errovia."
+      );
+      if (!sent.ok) {
+        return res.status(502).json({ error: sent.error || "Could not send Telegram test alert." });
+      }
+      return res.status(200).json({ ok: true, message: "Test alert sent to Telegram!" });
     }
 
     // 5. Dispatch alert to linked Telegram and/or Discord

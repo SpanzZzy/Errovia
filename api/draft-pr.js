@@ -73,11 +73,17 @@ export default async function handler(req, res) {
       });
 
       if (isGithubPersistenceEnabled()) {
-        await updatePersistedIncident(incident_id, { status: "notified" }).catch(
-          () => null
-        );
+        await updatePersistedIncident(incident_id, {
+          status: "notified",
+          team_notified: alertResult.team_notified,
+          notify_channel: alertResult.notify_channel,
+        }).catch(() => null);
       }
-      markStubIncidentUpdated(incident_id, { status: "notified" });
+      markStubIncidentUpdated(incident_id, {
+        status: "notified",
+        team_notified: alertResult.team_notified,
+        notify_channel: alertResult.notify_channel,
+      });
 
       return res.status(200).json({
         incident_id,
@@ -103,6 +109,17 @@ export default async function handler(req, res) {
           root_cause,
           pr_url: storedIncident.pr_url,
           action: "draft_pr",
+        });
+
+        if (isGithubPersistenceEnabled()) {
+          await updatePersistedIncident(incident_id, {
+            team_notified: alertResult.team_notified,
+            notify_channel: alertResult.notify_channel,
+          }).catch(() => null);
+        }
+        markStubIncidentUpdated(incident_id, {
+          team_notified: alertResult.team_notified,
+          notify_channel: alertResult.notify_channel,
         });
       }
 
@@ -172,6 +189,17 @@ export default async function handler(req, res) {
         root_cause,
         pr_url: prResult.pr_url,
         action: "draft_pr",
+      });
+
+      if (isGithubPersistenceEnabled()) {
+        await updatePersistedIncident(incident_id, {
+          team_notified: alertResult.team_notified,
+          notify_channel: alertResult.notify_channel,
+        }).catch(() => null);
+      }
+      markStubIncidentUpdated(incident_id, {
+        team_notified: alertResult.team_notified,
+        notify_channel: alertResult.notify_channel,
       });
     }
 
