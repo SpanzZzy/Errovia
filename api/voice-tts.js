@@ -4,16 +4,16 @@
  * Locked Request:  { text, language_code, voice_id }
  * Locked Response: { audio_base64, mime_type, provider_used }
  *
- * Sprint 1: Stub returning a tiny valid silent WAV (base64) with exact locked shape.
- * Sprint 3: Will swap stub for live Gnani Timbre v3.0 (POST /api/v1/tts/inference).
+ * Calls live Gnani Timbre v3.0 (POST /api/v1/tts/inference) with safe
+ * silent WAV fallback when GNANI_API_KEY is missing or upstream fails.
  */
 
 import {
-  createSilentWavBase64,
   GNANI_CONFIG,
   guardPostRequest,
   MAX_TTS_CHARS,
-  readJsonBody
+  readJsonBody,
+  synthesizeWithGnaniTts
 } from "./_lib/voice.js";
 
 export default async function handler(req, res) {
@@ -32,19 +32,13 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "text is required." });
     }
 
-    // Keep TTS input concise for low-latency spoken incident summaries.
-    const clippedText = cleanText.slice(0, MAX_TTS_CHARS);
-
-    // Reserved for Sprint 3 Timbre v3.0 request.
-    void clippedText;
-    void language_code;
-    void voice_id;
-
-    return res.status(200).json({
-      audio_base64: createSilentWavBase64(300, 8000),
-      mime_type: "audio/wav",
-      provider_used: "stub"
+    const result = await synthesizeWithGnaniTts({
+      text: cleanText.slice(0, MAX_TTS_CHARS),
+      languageCode: language_code,
+      voiceId: voice_id
     });
+
+    return res.status(200).json(result);
   } catch (err) {
     const status = err.statusCode === 413 || /4 MB/.test(err.message || "") ? 413 : 400;
     return res.status(status).json({

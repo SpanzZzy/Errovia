@@ -223,6 +223,7 @@ const dom = {
   voiceFeedback: document.getElementById("voice-feedback"),
   intentBadge: document.getElementById("intent-badge"),
   sttProviderBadge: document.getElementById("stt-provider-badge"),
+  btnCopyTranscript: document.getElementById("btn-copy-transcript"),
   transcriptText: document.getElementById("transcript-text"),
 
   detailPrMeta: document.getElementById("detail-pr-meta"),
@@ -546,7 +547,15 @@ function showToast(message, variant = "info", durationMs = 3600) {
 function setStorageBadge(mode) {
   state.storageMode = mode;
   const isLive = mode === "github_issues" || mode === "github-issues" || mode === "github";
-  dom.storagePill.textContent = isLive ? "GitHub live" : mode === "memory" ? "Practice mode" : "Demo";
+  const selected = getSelectedIncident();
+  const showingLocalStub = Boolean(selected && selected.incident_id === SAMPLE_CRASHES.payment.preview.incident_id);
+  dom.storagePill.textContent = showingLocalStub
+    ? "Local preview"
+    : isLive
+      ? "GitHub live"
+      : mode === "memory"
+        ? "Practice mode"
+        : "Demo";
   dom.connBadge.className = isLive ? "status-pill is-ready" : "status-pill is-done";
   dom.connBadge.textContent = isLive ? "Live GitHub" : mode === "memory" ? "Practice mode" : "Ready";
 }
@@ -714,9 +723,11 @@ async function pollIncidents({ manual = false } = {}) {
     setStorageBadge(mode);
 
     let newest = null;
+    const serverIds = new Set();
     for (const raw of data.incidents) {
       const inc = normalizeIncident(raw);
       if (!inc) continue;
+      serverIds.add(inc.incident_id);
       if (!state.seenIds.has(inc.incident_id)) {
         state.seenIds.add(inc.incident_id);
         if (!newest) newest = inc;
@@ -724,7 +735,18 @@ async function pollIncidents({ manual = false } = {}) {
       upsertIncidentLocal(inc);
     }
 
+    // Drop the initial local preview stub once real server incidents exist.
+    const stubId = SAMPLE_CRASHES.payment.preview.incident_id;
+    if (serverIds.size > 0 && !serverIds.has(stubId)) {
+      const prevLen = state.incidents.length;
+      state.incidents = state.incidents.filter((i) => i.incident_id !== stubId);
+      if (state.selectedId === stubId && state.incidents.length < prevLen) {
+        state.selectedId = state.incidents[0]?.incident_id || null;
+      }
+    }
+
     if (!state.selectedId && state.incidents.length > 0) state.selectedId = state.incidents[0].incident_id;
+    setStorageBadge(mode);
     renderAll();
     updateSyncText();
 
@@ -943,6 +965,9 @@ function showVoiceFeedback(tag, text, provider = "") {
   dom.voiceFeedback.hidden = false;
   dom.intentBadge.textContent = tag;
   dom.transcriptText.textContent = text;
+  if (dom.btnCopyTranscript) {
+    dom.btnCopyTranscript.hidden = !String(text || "").trim();
+  }
   if (provider) {
     dom.sttProviderBadge.textContent = provider;
     dom.sttProviderBadge.hidden = false;
@@ -1183,28 +1208,30 @@ function positionTourSpotlight() {
     return;
   }
 
+  const viewW = window.visualViewport?.width || window.innerWidth;
+  const viewH = window.visualViewport?.height || window.innerHeight;
   const rect = target.getBoundingClientRect();
   const x = Math.max(6, rect.left - pad);
   const y = Math.max(6, rect.top - pad);
-  const w = Math.min(window.innerWidth - 12, rect.width + pad * 2);
-  const h = Math.min(window.innerHeight - 12, rect.height + pad * 2);
+  const w = Math.min(viewW - 12, rect.width + pad * 2);
+  const h = Math.min(viewH - 12, rect.height + pad * 2);
 
   dom.tourSpotlight.style.transform = `translate(${x}px, ${y}px)`;
   dom.tourSpotlight.style.width = `${w}px`;
   dom.tourSpotlight.style.height = `${h}px`;
 
-  const cardW = Math.min(350, window.innerWidth - 24);
+  const cardW = Math.min(350, viewW - 24);
   const cardH = dom.tourCard.offsetHeight || 190;
   let cx = x;
-  if (cx + cardW > window.innerWidth - 12) cx = window.innerWidth - cardW - 12;
+  if (cx + cardW > viewW - 12) cx = viewW - cardW - 12;
   cx = Math.max(12, cx);
 
   let cy = y + h + 14;
-  if (cy + cardH > window.innerHeight - 12) {
+  if (cy + cardH > viewH - 12) {
     cy = y - cardH - 14;
   }
   if (cy < 12) {
-    cy = Math.max(12, Math.min(window.innerHeight - cardH - 12, y + h / 2 - cardH / 2));
+    cy = Math.max(12, viewH - cardH - 16);
   }
   dom.tourCard.style.transform = `translate(${cx}px, ${cy}px)`;
 }
@@ -1343,6 +1370,14 @@ function bindEvents() {
     try { await navigator.clipboard.writeText(inc.unified_diff); showToast("Copied!", "success", 1800); }
     catch { showToast("Copy manually.", "error"); }
   });
+  if (dom.btnCopyTranscript) {
+    dom.btnCopyTranscript.addEventListener("click", async () => {
+      const text = (dom.transcriptText.textContent || "").trim();
+      if (!text) return;
+      try { await navigator.clipboard.writeText(text); showToast("Transcript copied!", "success", 1800); }
+      catch { showToast("Copy manually.", "error"); }
+    });
+  }
 
   for (const btn of dom.langButtons) {
     btn.addEventListener("click", () => setLanguage(btn.dataset.lang));

@@ -230,7 +230,10 @@
           <div id="voice-feedback" class="voice-feedback panel-reveal" hidden aria-live="polite">
             <div class="vf-head">
               <strong id="intent-badge">Listening</strong>
-              <span id="stt-provider-badge" class="meta-pill" hidden>—</span>
+              <div class="vf-head-right">
+                <span id="stt-provider-badge" class="meta-pill" hidden>—</span>
+                <button id="btn-copy-transcript" class="text-btn vf-copy-btn" type="button" hidden>Copy</button>
+              </div>
             </div>
             <p id="transcript-text" class="vf-text"></p>
           </div>
