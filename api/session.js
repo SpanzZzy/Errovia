@@ -12,6 +12,7 @@
  */
 
 import crypto from "node:crypto";
+import { kvDel, kvGet, kvSet } from "./_lib/kv.js";
 import { readJsonBody, setCorsHeaders } from "./_lib/repo-bot.js";
 
 const PIN_RE = /^[A-Z0-9]{6}$/;
@@ -59,7 +60,18 @@ export default async function handler(req, res) {
     if (!PIN_RE.test(pin)) {
       return res.status(400).json({ error: "Enter a valid 6-character Sync PIN." });
     }
-    const entry = store.get(pin);
+    let entry = store.get(pin);
+    if (!entry) {
+      const raw = await kvGet(`session:${pin}`);
+      if (raw) {
+        try {
+          entry = JSON.parse(raw);
+          store.set(pin, entry);
+        } catch {
+          entry = null;
+        }
+      }
+    }
     if (!entry) {
       return res.status(404).json({ error: "No saved session found for this PIN yet.", found: false });
     }
@@ -75,6 +87,7 @@ export default async function handler(req, res) {
     const pin = normalizePin(req.query?.pin || "");
     if (PIN_RE.test(pin)) {
       store.delete(pin);
+      await kvDel(`session:${pin}`);
     }
     return res.status(200).json({ deleted: true, pin });
   }
@@ -109,6 +122,7 @@ export default async function handler(req, res) {
     };
     store.set(pin, record);
     pruneOldSessions(store);
+    await kvSet(`session:${pin}`, record, 86400);
 
     return res.status(200).json({
       saved: true,
