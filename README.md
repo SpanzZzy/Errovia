@@ -34,7 +34,7 @@ Set these server-side only (never expose in `public/`):
 - `DEMO_REPO_OWNER` — e.g. `demo-dal-bot`
 - `DEMO_REPO_NAME` — `demo-shop-victim`
 - `DEMO_BASE_BRANCH` — `main`
-- Optional notifications: `DISCORD_WEBHOOK_URL` / `SLACK_WEBHOOK_URL` / `TELEGRAM_BOT_TOKEN` + `TELEGRAM_BOT_USERNAME` + `TELEGRAM_CHAT_ID`
+- Optional notifications: `DISCORD_WEBHOOK_URL` / `SLACK_WEBHOOK_URL` / `TELEGRAM_BOT_TOKEN` + `TELEGRAM_BOT_USERNAME` (`erroviabot`) + `TELEGRAM_CHAT_ID`
 
 ## Local Check
 
