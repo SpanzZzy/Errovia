@@ -6,7 +6,7 @@
 const HISTORY_KEY = "demodullbot_history_v1";
 const ALERTS_KEY = "demodullbot_alerts_v1";
 
-export function initReviewer({ notify }) {
+export function initReviewer({ notify, onStateChange }) {
   const state = {
     currentRepoUrl: "https://github.com/demo-dal-bot/demo-shop-victim",
     analysis: null,
@@ -67,6 +67,10 @@ export function initReviewer({ notify }) {
 
   const saveHistory = () => {
     try { localStorage.setItem(HISTORY_KEY, JSON.stringify(state.history.slice(0, 12))); } catch {}
+    onStateChange?.();
+  };
+  const saveReviewerState = () => {
+    onStateChange?.();
   };
   const loadHistory = () => {
     try {
@@ -76,6 +80,7 @@ export function initReviewer({ notify }) {
   };
   const saveAlerts = () => {
     try { localStorage.setItem(ALERTS_KEY, JSON.stringify(state.alerts)); } catch {}
+    onStateChange?.();
   };
   const loadAlerts = () => {
     try {
@@ -112,9 +117,19 @@ export function initReviewer({ notify }) {
       el.historyList.innerHTML = '<p class="rv-sub">Your submitted repos, alerts, and review events appear here.</p>';
       return;
     }
-    el.historyList.innerHTML = state.history
-      .map((h) => `<div class="rv-item"><div class="rv-item-head"><span class="rv-sub" style="color:var(--ink)">${escapeHtml(h.text)}</span><span class="rv-sub">${escapeHtml(h.at)}</span></div></div>`)
-      .join("");
+    el.historyList.innerHTML = "";
+    state.history.forEach((h, idx) => {
+      const row = document.createElement("div");
+      row.className = "rv-item";
+      row.innerHTML = `<div class="rv-item-head"><span class="rv-sub" style="color:var(--ink)">${escapeHtml(h.text)}</span><div style="display:inline-flex;gap:8px;align-items:center"><span class="rv-sub">${escapeHtml(h.at)}</span><button type="button" class="text-btn text-danger" data-del-h="${idx}">Delete</button></div></div>`;
+      row.querySelector("[data-del-h]").addEventListener("click", () => {
+        state.history.splice(idx, 1);
+        saveHistory();
+        renderHistory();
+        renderStats();
+      });
+      el.historyList.appendChild(row);
+    });
   }
 
   function renderAlertsUi() {
@@ -300,6 +315,21 @@ export function initReviewer({ notify }) {
         });
         actions.appendChild(markBtn);
       }
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "text-btn text-danger";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", () => {
+        state.analysis.issues = state.analysis.issues.filter((item) => item.id !== issue.id);
+        state.publishedIds.delete(issue.id);
+        renderIssues();
+        renderStats();
+        saveReviewerState();
+        toast("Issue removed.", "info");
+      });
+      actions.appendChild(delBtn);
+
       el.issuesList.appendChild(card);
     });
   }
@@ -467,6 +497,7 @@ export function initReviewer({ notify }) {
       pushHistory(`Analyzed ${data.repo.owner}/${data.repo.repo} (${data.issues.length} suggestions)`);
       renderIssues();
       renderStats();
+      saveReviewerState();
       fetchPrs();
       toast(`Analysis complete — ${data.issues.length} suggestion(s) ready!`, "success");
     } catch (err) {
@@ -564,5 +595,39 @@ export function initReviewer({ notify }) {
     renderStats();
   });
 
-  return { runDemo };
+  return {
+    runDemo,
+    exportState: () => ({
+      currentRepoUrl: state.currentRepoUrl,
+      analysis: state.analysis,
+      publishedIds: Array.from(state.publishedIds),
+      history: state.history,
+      alerts: {
+        telegramChatId: state.alerts.telegramChatId,
+        telegramLabel: state.alerts.telegramLabel,
+        discordWebhook: state.alerts.discordWebhook,
+      },
+    }),
+    importState: (incoming) => {
+      if (!incoming || typeof incoming !== "object") return;
+      if (incoming.currentRepoUrl) {
+        state.currentRepoUrl = String(incoming.currentRepoUrl);
+        el.repoUrl.value = state.currentRepoUrl;
+      }
+      if (incoming.analysis) state.analysis = incoming.analysis;
+      if (Array.isArray(incoming.publishedIds)) state.publishedIds = new Set(incoming.publishedIds);
+      if (Array.isArray(incoming.history)) {
+        state.history = incoming.history;
+        saveHistory();
+      }
+      if (incoming.alerts && typeof incoming.alerts === "object") {
+        state.alerts = { ...state.alerts, ...incoming.alerts };
+        try { localStorage.setItem(ALERTS_KEY, JSON.stringify(state.alerts)); } catch {}
+      }
+      renderIssues();
+      renderHistory();
+      renderAlertsUi();
+      renderStats();
+    },
+  };
 }

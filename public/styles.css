@@ -1541,6 +1541,26 @@ html[data-theme="dark"] .tour-spotlight {
   border-radius: 999px;
 }
 
+.pin-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.text-danger {
+  color: #c84b31 !important;
+}
+
+.text-danger:hover {
+  opacity: 0.8;
+}
+
 .rv-sev-high { background: rgba(212, 106, 94, 0.16); color: #c84b31; }
 .rv-sev-medium { background: rgba(201, 154, 73, 0.18); color: #9c6a12; }
 .rv-sev-low { background: rgba(78, 142, 110, 0.18); color: #1e6b4c; }

@@ -127,6 +127,9 @@
           </button>
         </div>
         <div class="ws-mode-actions">
+          <button id="btn-pin-toggle" class="chip-btn" type="button" aria-expanded="false" title="Sync your session across devices with a 6-character PIN">
+            PIN: <strong id="pin-badge">—</strong>
+          </button>
           <button id="btn-alerts-toggle" class="chip-btn" type="button" aria-expanded="false">
             Connect Alerts
           </button>
@@ -135,6 +138,42 @@
           </button>
         </div>
       </div>
+
+      <!-- Shared Collapsible Sync PIN Panel (no login required, saved in cookie) -->
+      <section id="pin-panel" class="surface-card rv-alerts-card panel-reveal" hidden aria-label="Cross-device Sync PIN">
+        <div class="rv-head">
+          <div>
+            <h2>Sync PIN (No Account Needed)</h2>
+            <p class="rv-sub">Your session is saved in a cookie under this random PIN. Enter the same PIN on another device to continue where you left off.</p>
+          </div>
+          <button id="btn-pin-close" class="text-btn" type="button">Close</button>
+        </div>
+        <div class="rv-alerts-grid">
+          <div class="rv-subcard">
+            <div class="rv-item-head">
+              <strong>Your Active PIN</strong>
+              <span id="pin-sync-status" class="meta-pill">Saved locally</span>
+            </div>
+            <div class="row-actions">
+              <code id="pin-display" class="pin-code">------</code>
+              <button id="btn-pin-copy" class="btn-secondary sm" type="button">Copy</button>
+              <button id="btn-pin-save" class="btn-primary sm" type="button">Sync Now</button>
+              <button id="btn-pin-regen" class="chip-btn" type="button">Regenerate PIN</button>
+            </div>
+          </div>
+          <div class="rv-subcard">
+            <div class="rv-item-head">
+              <strong>Load From Another Device</strong>
+              <span class="meta-pill">6 chars</span>
+            </div>
+            <div class="rv-inline-row">
+              <input id="pin-input" class="field-input" type="text" maxlength="6" placeholder="e.g. 8K4M9Q" autocomplete="off" style="text-transform:uppercase;letter-spacing:0.14em;font-weight:700;" />
+              <button id="btn-pin-load" class="btn-secondary sm" type="button">Load PIN</button>
+            </div>
+            <p id="pin-msg" class="rv-sub"></p>
+          </div>
+        </div>
+      </section>
 
       <!-- Shared Collapsible Alerts Panel (Telegram @erroviabot + Discord webhook) -->
       <section id="alerts-panel" class="surface-card rv-alerts-card panel-reveal" hidden aria-label="Connect Telegram or Discord alerts">
@@ -313,6 +352,8 @@
             <button id="btn-notify-only" class="text-btn" type="button">Tell team only</button>
             <span aria-hidden="true">·</span>
             <button id="chip-dismiss" class="text-btn" type="button">Ignore</button>
+            <span aria-hidden="true">·</span>
+            <button id="chip-delete" class="text-btn text-danger" type="button">Delete</button>
             <span class="sync-end" id="last-synced-text">Syncing…</span>
           </div>
 
