@@ -269,3 +269,208 @@ export function parseJsonBody(req) {
 
   return {};
 }
+
+/**
+ * Strip markdown fences and parse the outermost JSON object from LLM output.
+ * Returns null if invalid (never throws).
+ */
+export function extractJsonObject(rawText) {
+  if (typeof rawText !== "string" || !rawText.trim()) return null;
+
+  let cleaned = rawText.trim();
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch) {
+    cleaned = fenceMatch[1].trim();
+  }
+
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Return a line-numbered snippet (full file if <= 300 lines, else line_number +/- 25).
+ */
+export function buildLineNumberedSnippet(sourceCode, lineNumber = 1) {
+  if (typeof sourceCode !== "string" || !sourceCode.trim()) return "";
+  const lines = sourceCode.split(/\r?\n/);
+  const start = lines.length <= 300 ? 0 : Math.max(0, lineNumber - 26);
+  const end = lines.length <= 300 ? lines.length : Math.min(lines.length, lineNumber + 25);
+
+  return lines
+    .slice(start, end)
+    .map((line, idx) => `${start + idx + 1}: ${line}`)
+    .join("\n");
+}
+
+function buildDiagnosisPrompt({
+  service,
+  error_message,
+  stack_trace,
+  file_path,
+  line_number,
+  source_code,
+  recent_commit,
+}) {
+  const snippet = buildLineNumberedSnippet(source_code, line_number);
+  const commitSection = recent_commit
+    ? `Latest commit: ${recent_commit.sha} (${recent_commit.message})\nPatch:\n${recent_commit.patch || "N/A"}`
+    : "Latest commit: unavailable";
+
+  return [
+    `You are an expert on-call SRE. Diagnose this production crash and return ONLY valid JSON with these exact keys:`,
+    `- "severity": "HIGH" | "MEDIUM" | "LOW"`,
+    `- "root_cause": 1-2 crisp sentences explaining the bug.`,
+    `- "spoken_alert": under 20 words, natural spoken English naming file/line, bug, and a yes/no question to draft PR.`,
+    `- "unified_diff": valid unified diff for ${file_path}.`,
+    `- "patched_content": the FULL working file with the minimal fix applied (no "// ... rest of file" placeholders).`,
+    ``,
+    `Service: ${service}`,
+    `Location: ${file_path}:${line_number}`,
+    `Error: ${error_message}`,
+    `Stack trace:\n${stack_trace}`,
+    commitSection,
+    snippet ? `Source (${file_path}):\n${snippet}` : "Source: unavailable",
+  ].join("\n");
+}
+
+function isValidDiagnosis(parsed) {
+  return (
+    parsed &&
+    typeof parsed.root_cause === "string" &&
+    parsed.root_cause.trim().length > 0 &&
+    typeof parsed.patched_content === "string" &&
+    parsed.patched_content.trim().length > 10
+  );
+}
+
+async function callGnaniEvon(prompt) {
+  const apiKey = process.env.GNANI_API_KEY;
+  if (!apiKey) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const res = await fetch("https://api.vachana.ai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-API-Key-ID": apiKey,
+      },
+      body: JSON.stringify({
+        model: "evon-v3.5",
+        stream: false,
+        response_format: { type: "json_object" },
+        reasoning_effort: "none",
+        max_tokens: 1800,
+        messages: [{ role: "user", content: prompt }],
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) return null;
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content || "";
+    const parsed = extractJsonObject(content);
+    return isValidDiagnosis(parsed) ? parsed : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGeminiFallback(prompt) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const res = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            maxOutputTokens: 2048,
+          },
+        }),
+        signal: controller.signal,
+      }
+    );
+
+    if (!res.ok) return null;
+    const data = await res.json();
+    const content = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const parsed = extractJsonObject(content);
+    return isValidDiagnosis(parsed) ? parsed : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Generate root-cause diagnosis and patched_content via Gnani Evon v3.5,
+ * falling back to Gemini 3.5 Flash-Lite, then to deterministic heuristic stub.
+ */
+export async function generateDiagnosis(context) {
+  const prompt = buildDiagnosisPrompt(context);
+
+  let result = await callGnaniEvon(prompt);
+  if (!result) {
+    result = await callGeminiFallback(prompt);
+  }
+
+  if (result) {
+    return {
+      severity: ["HIGH", "MEDIUM", "LOW"].includes(String(result.severity).toUpperCase())
+        ? String(result.severity).toUpperCase()
+        : "HIGH",
+      root_cause: result.root_cause.trim(),
+      spoken_alert:
+        typeof result.spoken_alert === "string" && result.spoken_alert.trim()
+          ? result.spoken_alert.trim()
+          : `${context.service} crashed at ${context.file_path} line ${context.line_number}. Draft a fix PR?`,
+      unified_diff:
+        typeof result.unified_diff === "string" ? result.unified_diff : "",
+      patched_content: result.patched_content,
+    };
+  }
+
+  // Deterministic heuristic fallback
+  const stub = buildStubIncident({
+    service: context.service,
+    error_message: context.error_message,
+    stack_trace: context.stack_trace,
+  });
+  return {
+    severity: stub.severity.toUpperCase(),
+    root_cause: stub.root_cause,
+    spoken_alert: stub.spoken_alert,
+    unified_diff: stub.unified_diff,
+    patched_content: stub.patched_content,
+  };
+}
+
