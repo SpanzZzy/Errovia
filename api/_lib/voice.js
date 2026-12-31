@@ -344,12 +344,9 @@ export async function transcribeWithGnaniStt({
   apiKey = process.env.GNANI_API_KEY
 }) {
   if (!apiKey) {
-    console.warn("[voice-stt] GNANI_API_KEY is not set; returning Sprint 2 stub response.");
-    return {
-      transcript: "Yes, draft a PR and notify the team.",
-      detected_language: mapSttLanguageCode(languageHint),
-      provider_used: "stub-no-key"
-    };
+    const err = new Error("Speech-to-text API key (GNANI_API_KEY) is not configured on this environment.");
+    err.status = 503;
+    throw err;
   }
 
   const { mimeType: cleanMime, extension } = normalizeAudioMime(mimeType);
@@ -389,13 +386,16 @@ export async function transcribeWithGnaniStt({
     }
 
     if (!response.ok) {
-      const err = new Error(
-        data.error?.message ||
-          data.message ||
-          data.detail ||
-          `Gnani STT failed with HTTP ${response.status}`
-      );
-      err.status = response.status === 403 ? 403 : 502;
+      const errDetail =
+        typeof data.error === "string"
+          ? data.error
+          : data.error?.message ||
+            data.message ||
+            data.detail ||
+            (data.error ? JSON.stringify(data.error) : "") ||
+            `Gnani STT failed with HTTP ${response.status}`;
+      const err = new Error(errDetail);
+      err.status = response.status === 403 ? 403 : response.status === 429 ? 429 : 502;
       err.upstreamStatus = response.status;
       err.upstreamBody = typeof data.raw === "string" ? data.raw.slice(0, 240) : data;
       throw err;

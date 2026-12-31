@@ -509,53 +509,130 @@ export function initReviewer({ notify, onStateChange }) {
     }
   }
 
+  function bytesToBase64(uint8) {
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < uint8.length; i += chunk) {
+      bin += String.fromCharCode(...uint8.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  let liveSpeechRec = null;
+
   async function toggleVoicePrompt() {
-    if (state.isRecording && state.recorder) {
-      state.recorder.stop();
+    if (state.isRecording) {
+      try { liveSpeechRec?.stop(); } catch {}
+      try { state.recorder?.stop(); } catch {}
       return;
     }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const basePrompt = el.repoPrompt.value.trim();
+    let liveTranscript = "";
+    let recStream = null;
+
+    // 1. Start live browser SpeechRecognition for instant real-time captions & resilient fallback
+    if (SpeechRec) {
+      try {
+        liveSpeechRec = new SpeechRec();
+        liveSpeechRec.continuous = true;
+        liveSpeechRec.interimResults = true;
+        liveSpeechRec.lang = "en-IN";
+        liveSpeechRec.onresult = (event) => {
+          let combined = "";
+          for (let i = 0; i < event.results.length; i += 1) {
+            combined += event.results[i][0].transcript;
+          }
+          liveTranscript = combined.trim();
+          if (liveTranscript) {
+            el.repoPrompt.value = basePrompt ? `${basePrompt} ${liveTranscript}` : liveTranscript;
+          }
+        };
+        liveSpeechRec.onerror = () => {};
+        liveSpeechRec.start();
+      } catch {
+        liveSpeechRec = null;
+      }
+    }
+
+    // 2. Also record audio for Gnani Prisma v3.0 STT (supports English + Hinglish)
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       state.chunks = [];
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
-      const rec = new MediaRecorder(stream, { mimeType });
+      const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+      const mimeType = candidates.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
+      const rec = mimeType ? new MediaRecorder(recStream, { mimeType }) : new MediaRecorder(recStream);
+      const actualMime = (rec.mimeType || mimeType || "audio/webm").split(";")[0];
+
       state.recorder = rec;
       state.isRecording = true;
       el.btnVoice.classList.add("is-recording");
-      el.voiceLabel.textContent = "Stop Recording";
+      el.voiceLabel.textContent = "Listening… Tap to Stop";
 
       rec.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) state.chunks.push(ev.data);
       };
       rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
+        try { liveSpeechRec?.stop(); } catch {}
+        recStream?.getTracks().forEach((t) => t.stop());
         state.isRecording = false;
         el.btnVoice.classList.remove("is-recording");
         el.voiceLabel.textContent = "Transcribing…";
+
         try {
-          const blob = new Blob(state.chunks, { type: mimeType });
-          const bytes = new Uint8Array(await blob.arrayBuffer());
-          let bin = "";
-          bytes.forEach((b) => { bin += String.fromCharCode(b); });
+          const blob = new Blob(state.chunks, { type: actualMime });
+          if (blob.size < 400) {
+            if (liveTranscript) {
+              toast("Transcribed via browser speech!", "success");
+            } else {
+              toast("No speech detected — try speaking a little closer to your mic.", "info");
+            }
+            return;
+          }
+          const b64 = bytesToBase64(new Uint8Array(await blob.arrayBuffer()));
           const res = await fetch("/api/voice-stt", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ audio_base64: btoa(bin), mime_type: mimeType, language_hint: "en-IN" }),
+            body: JSON.stringify({
+              audio_base64: b64,
+              mime_type: actualMime,
+              language_hint: "indic-auto",
+              keyterms: false,
+            }),
           });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || "STT failed.");
-          if (data.transcript) {
-            el.repoPrompt.value = el.repoPrompt.value ? `${el.repoPrompt.value} ${data.transcript}` : data.transcript;
-            toast("Voice note transcribed!", "success");
+          const data = await res.json().catch(() => ({}));
+          const gnaniText =
+            res.ok && data.provider_used === "gnani-prisma-v3.0"
+              ? String(data.transcript || "").trim()
+              : "";
+
+          if (gnaniText) {
+            el.repoPrompt.value = basePrompt ? `${basePrompt} ${gnaniText}` : gnaniText;
+            toast("Transcribed with Gnani Prisma v3.0!", "success");
+          } else if (liveTranscript) {
+            el.repoPrompt.value = basePrompt ? `${basePrompt} ${liveTranscript}` : liveTranscript;
+            toast("Transcribed via browser speech!", "success");
+          } else {
+            toast(data.error || "Could not hear clear speech. Please try again.", "error");
           }
         } catch (err) {
-          toast(err.message || "Could not transcribe voice.", "error");
+          if (liveTranscript) {
+            el.repoPrompt.value = basePrompt ? `${basePrompt} ${liveTranscript}` : liveTranscript;
+            toast("Transcribed via browser speech!", "success");
+          } else {
+            toast(err.message || "Could not transcribe voice.", "error");
+          }
         } finally {
           el.voiceLabel.textContent = "Speak Prompt";
         }
       };
-      rec.start();
+      rec.start(250);
     } catch {
+      try { liveSpeechRec?.stop(); } catch {}
+      state.isRecording = false;
+      el.btnVoice.classList.remove("is-recording");
+      el.voiceLabel.textContent = "Speak Prompt";
       toast("Microphone permission denied.", "error");
     }
   }
