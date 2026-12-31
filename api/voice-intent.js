@@ -48,7 +48,8 @@ export default async function handler(req, res) {
       confidence: result.confidence
     });
   } catch (err) {
-    return res.status(400).json({
+    const status = err.statusCode === 413 || /4 MB/.test(err.message || "") ? 413 : 400;
+    return res.status(status).json({
       error: err.message || "Invalid voice intent request."
     });
   }
