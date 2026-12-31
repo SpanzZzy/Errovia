@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo-Dull-Bot — Repo Reviewer</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
+  <link rel="stylesheet" href="review.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="index.html" class="brand">
+      <img src="assets/logo.svg" alt="" width="24" height="24" />
+      <span>errovia</span>
+      <span class="sub-tag">Demo-Dull-Bot</span>
+    </a>
+
+    <nav class="top-nav" aria-label="Navigation">
+      <a href="index.html">Home</a>
+      <a href="index.html#workspace">App</a>
+      <a href="review.html" class="is-active">Reviewer</a>
+      <a href="demo-shop/">Demo Shop</a>
+    </nav>
+
+    <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☾</button>
+  </header>
+
+  <main class="container">
+    <!-- Hero / Step 1: Submit Repository -->
+    <section class="card hero-card">
+      <div class="head-row">
+        <div>
+          <span class="badge">Public repos · Read-only by default</span>
+          <h1>AI Repo Reviewer &amp; PR Bridge</h1>
+          <p class="muted">
+            Paste any public GitHub repo URL, describe what to check (by typing or voice),
+            and get up to <strong>3 grouped, actionable issues</strong>. Nothing is published or merged without your explicit approval.
+          </p>
+        </div>
+        <a href="demo-shop/" class="btn-secondary">Explore DropMart Shop ↗</a>
+      </div>
+
+      <form id="analyze-form" class="analyze-form" novalidate>
+        <div class="input-row">
+          <input
+            id="repo-url"
+            class="field"
+            type="url"
+            value="https://github.com/demo-dal-bot/demo-shop-victim"
+            placeholder="https://github.com/owner/repo"
+            required
+          />
+          <button id="btn-analyze" class="btn-primary" type="submit">Analyze Repo</button>
+        </div>
+
+        <div class="prompt-row">
+          <textarea
+            id="repo-prompt"
+            class="field area"
+            rows="2"
+            placeholder="Optional: describe what you want Demo-Dull-Bot to look for (bugs, XSS, validation, checkout flow...)"
+          ></textarea>
+          <button id="btn-voice-prompt" class="btn-voice" type="button" aria-pressed="false">
+            <span id="voice-label">Hold / Click to Speak</span>
+          </button>
+        </div>
+
+        <div class="quick-row">
+          <button id="btn-fill-demo" class="chip" type="button">Use demo-shop-victim</button>
+          <span id="mode-note" class="muted small">Public repos get read-only suggestions; authorized repos allow approved publishing &amp; PR merges.</span>
+        </div>
+      </form>
+    </section>
+
+    <!-- Dashboard Stats Strip -->
+    <section class="stats-grid" aria-label="Reviewer dashboard stats">
+      <div class="stat-card">
+        <span class="stat-label">Repos Analyzed</span>
+        <strong id="stat-repos">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Suggested Issues</span>
+        <strong id="stat-issues">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Open PRs Detected</span>
+        <strong id="stat-prs">0</strong>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Access Mode</span>
+        <strong id="stat-mode">Ready</strong>
+      </div>
+    </section>
+
+    <!-- Step 2 & 3: Suggested Issues (Max 3, Sequential Approval) -->
+    <section class="card">
+      <div class="section-head">
+        <div>
+          <h2>Suggested Issues (Max 3)</h2>
+          <p class="muted small">Approve and publish sequentially — one issue at a time.</p>
+        </div>
+        <span id="analysis-meta" class="pill-muted">No analysis yet</span>
+      </div>
+
+      <div id="issues-list" class="issues-list">
+        <div class="empty">Run an analysis above to inspect a public repository and review grouped suggestions.</div>
+      </div>
+    </section>
+
+    <!-- Step 4, 5 & 6: PR Detection, AI Review & Owner-Controlled Merge -->
+    <section class="card">
+      <div class="section-head">
+        <div>
+          <h2>Pull Requests &amp; AI Review</h2>
+          <p class="muted small">Monitor contributor PRs, inspect automated risk checks, and stay in control of every merge.</p>
+        </div>
+        <button id="btn-refresh-prs" class="btn-secondary sm" type="button">Check PRs</button>
+      </div>
+
+      <div id="prs-list" class="prs-list">
+        <div class="empty">Click <strong>Check PRs</strong> or analyze a repo to detect open pull requests.</div>
+      </div>
+
+      <div id="pr-review-box" class="review-box" hidden></div>
+    </section>
+
+    <!-- Recent Submitted Repos & Activity -->
+    <section class="card">
+      <div class="section-head">
+        <h2>Recent Submissions &amp; Alerts</h2>
+        <button id="btn-clear-history" class="text-btn" type="button">Clear history</button>
+      </div>
+      <div id="history-list" class="history-list">
+        <div class="empty">Your analyzed repositories and notifications will appear here.</div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast-wrap" class="toast-wrap" role="status" aria-live="polite"></div>
+  <script type="module" src="review.js"></script>
+</body>
+</html>
