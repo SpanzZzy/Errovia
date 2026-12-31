@@ -8,7 +8,23 @@ const STORAGE_KEY = "oncall_copilot_state_v1";
 const POLL_INTERVAL_MS = 5000;
 const API_TIMEOUT_MS = 18000;
 const TTS_TIMEOUT_MS = 12000;
+const MAX_RECORD_MS = 30000;
+const MIN_RECORD_MS = 300;
+const MAX_AUDIO_BASE64_BYTES = 4 * 1024 * 1024; // Stay safely under Vercel 4.5 MB limit
 const DEFAULT_TTS_VOICE = "Shivani"; // Gnani Timbre v3.0 locked voice
+const DEFAULT_KEYTERMS = [
+  "PR",
+  "pull request",
+  "draft PR",
+  "notify team",
+  "payment.js",
+  "orders.js",
+  "applyCoupon",
+  "createOrder",
+  "Hinglish",
+  "explain fix",
+  "dismiss",
+];
 const PIPELINE_STAGES = [
   "trace_received",
   "analysing_commit",
@@ -137,6 +153,14 @@ const state = {
   lastSpokenLang: "en-IN",
   currentAudioUrl: null,
   audioCtx: null,
+  mediaRecorder: null,
+  mediaStream: null,
+  recordChunks: [],
+  recordStartedAt: 0,
+  recordTimerId: null,
+  recordMaxTimerId: null,
+  activeMimeType: "audio/webm",
+  spaceHeld: false,
   seenIds: new Set(),
   pollTimerId: null,
   isPolling: false,
@@ -687,7 +711,7 @@ function toggleArmMode() {
       : "On-call mode armed. Listening for incoming crashes.";
     dom.briefingText.textContent = msg;
     showToast("On-Call Mode armed — audio autoplay unlocked.", "success", 3200);
-    speakBriefing(msg, { languageCode: state.languageHint, allowAutoFallback: true });
+    speakBriefing(msg, { languageCode: state.languageHint });
   } else {
     stopSpeaking();
     dom.ttsProviderBadge.textContent = "Disarmed";
@@ -822,6 +846,318 @@ function onNewIncidentArrived(incident) {
   if (state.isArmed) {
     speakBriefing(alertText, { languageCode: state.languageHint });
   }
+}
+
+/* ---------- Push-to-Talk Recorder & Voice Intent Chain ---------- */
+
+function pickSupportedMimeType() {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return "";
+  }
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4",
+    "audio/ogg;codecs=opus",
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || "");
+      const commaIdx = result.indexOf(",");
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("Could not encode audio recording."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function updatePttUi(mode, labelText = null) {
+  dom.btnPtt.classList.remove("is-recording", "is-processing");
+  dom.btnPtt.setAttribute("aria-pressed", String(mode === "recording"));
+
+  if (mode === "recording") {
+    dom.btnPtt.classList.add("is-recording");
+    dom.pttTitle.textContent = "Listening… Release to Send";
+    dom.pttTimer.textContent = labelText || "Recording 0:00 / 0:30";
+  } else if (mode === "processing") {
+    dom.btnPtt.classList.add("is-processing");
+    dom.pttTitle.textContent = "Processing Voice…";
+    dom.pttTimer.textContent = labelText || "Transcribing & routing intent";
+  } else {
+    dom.pttTitle.textContent = "Hold to Talk";
+    dom.pttTimer.textContent =
+      labelText || "Ready • Try “Draft the PR” or “Haan PR draft kar do”";
+  }
+}
+
+function formatSeconds(ms) {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  return `0:${String(secs).padStart(2, "0")}`;
+}
+
+function cleanupMicStream() {
+  if (state.recordTimerId) {
+    window.clearInterval(state.recordTimerId);
+    state.recordTimerId = null;
+  }
+  if (state.recordMaxTimerId) {
+    window.clearTimeout(state.recordMaxTimerId);
+    state.recordMaxTimerId = null;
+  }
+  if (state.mediaStream) {
+    state.mediaStream.getTracks().forEach((track) => track.stop());
+    state.mediaStream = null;
+  }
+  state.mediaRecorder = null;
+}
+
+function setLanguageHint(lang) {
+  state.languageHint = lang === "hi-IN" ? "hi-IN" : "en-IN";
+  for (const btn of dom.langButtons) {
+    const active = btn.dataset.lang === state.languageHint;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  saveStateToStorage();
+}
+
+function setIntentDisplay(transcript, actionLabel = "No command") {
+  dom.transcriptText.textContent = transcript || "Your spoken command and routed action will appear here.";
+  dom.intentBadge.textContent = actionLabel;
+}
+
+async function dismissSelectedIncident() {
+  const inc = getSelectedIncident();
+  if (!inc) return null;
+  const updated = upsertIncidentLocal({ ...inc, status: "dismissed" });
+  renderAll();
+  showToast(`Dismissed ${inc.file_path}:${inc.line_number}.`, "info", 2800);
+  return updated;
+}
+
+async function executeIntentAction(action, spokenReply, inc) {
+  const safeReply = String(spokenReply || "").trim();
+
+  if (action === "draft_pr") {
+    const result = await draftPrForSelected({ action: "draft_pr", notifyTeam: false });
+    if (result) {
+      const msg = safeReply || `Drafted PR for ${result.file_path} line ${result.line_number}.`;
+      await speakBriefing(msg, { languageCode: state.languageHint });
+    }
+    return;
+  }
+
+  if (action === "draft_pr_and_notify") {
+    const result = await draftPrForSelected({ action: "draft_pr", notifyTeam: true });
+    if (result) {
+      const msg = safeReply || `PR drafted and team notified for ${result.file_path}.`;
+      await speakBriefing(msg, { languageCode: state.languageHint });
+    }
+    return;
+  }
+
+  if (action === "notify_team") {
+    const result = await draftPrForSelected({ action: "notify_only", notifyTeam: true });
+    if (result) {
+      const msg = safeReply || `Team alerted about ${result.file_path}.`;
+      await speakBriefing(msg, { languageCode: state.languageHint });
+    }
+    return;
+  }
+
+  if (action === "read_diff") {
+    const explain =
+      safeReply ||
+      (inc
+        ? `${inc.root_cause} Recommended fix patches ${inc.file_path} line ${inc.line_number}.`
+        : "No active incident is selected to explain.");
+    await speakBriefing(explain, { languageCode: state.languageHint });
+    return;
+  }
+
+  if (action === "dismiss") {
+    await dismissSelectedIncident();
+    const msg = safeReply || "Incident dismissed.";
+    await speakBriefing(msg, { languageCode: state.languageHint });
+    return;
+  }
+
+  // Fallback for "unknown" intent
+  const retryMsg =
+    safeReply || "Sorry, I did not catch that. Say Draft PR, Explain Fix, or Dismiss.";
+  await speakBriefing(retryMsg, { languageCode: state.languageHint });
+}
+
+/**
+ * Strict sequential voice pipeline:
+ * POST /api/voice-stt -> POST /api/voice-intent -> (POST /api/draft-pr) -> POST /api/voice-tts
+ */
+async function processRecordedAudio(audioBlob, mimeType) {
+  updatePttUi("processing", "Checking audio size…");
+  setPipelineStage("listening", "active");
+
+  try {
+    const audioBase64 = await blobToBase64(audioBlob);
+    if (audioBase64.length > MAX_AUDIO_BASE64_BYTES) {
+      throw new Error("Recording exceeds 4 MB limit. Please record a shorter clip (3–15s).");
+    }
+
+    // Step 1: Speech-to-Text (Gnani Prisma v3.0)
+    updatePttUi("processing", "1/3 Transcribing speech…");
+    const stt = await fetchJson("/api/voice-stt", {
+      method: "POST",
+      body: JSON.stringify({
+        audio_base64: audioBase64,
+        mime_type: mimeType || "audio/webm",
+        language_hint: state.languageHint,
+        keyterms: DEFAULT_KEYTERMS,
+      }),
+    });
+
+    const transcript = String(stt.transcript || "").trim();
+    if (!transcript) {
+      throw new Error("No speech detected. Hold the button and speak clearly.");
+    }
+
+    setIntentDisplay(transcript, stt.detected_language || state.languageHint);
+
+    // Step 2: Intent Routing (Gnani Evon v3.5)
+    updatePttUi("processing", "2/3 Routing intent…");
+    const inc = getSelectedIncident();
+    const intent = await fetchJson("/api/voice-intent", {
+      method: "POST",
+      body: JSON.stringify({
+        transcript,
+        incident_id: inc ? inc.incident_id : null,
+        file_path: inc ? inc.file_path : null,
+        root_cause: inc ? inc.root_cause : null,
+        unified_diff: inc ? inc.unified_diff : null,
+      }),
+    });
+
+    const action = String(intent.action || "unknown");
+    const shownTranscript = String(intent.normalized_transcript || transcript);
+    setIntentDisplay(shownTranscript, action.replaceAll("_", " "));
+    setPipelineStage("listening", "done");
+
+    // Step 3 & 4: Execute PR/notify/explain action + speak confirmation via Timbre v3.0
+    updatePttUi("processing", "3/3 Executing action…");
+    await executeIntentAction(action, intent.spoken_reply, inc);
+  } catch (err) {
+    setPipelineStage("listening", "error");
+    showToast(`Voice command error: ${err.message}`, "error", 5500);
+    dom.intentBadge.textContent = "Error";
+  } finally {
+    updatePttUi("idle");
+  }
+}
+
+async function startRecording() {
+  if (state.isRecording || state.isBusy) return;
+
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+    showToast("Microphone unavailable here — use Quick Actions below.", "warn", 4500);
+    return;
+  }
+
+  // Stop any playing TTS so the mic doesn't record our own speaker output.
+  stopSpeaking();
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    state.mediaStream = stream;
+    state.recordChunks = [];
+
+    const preferredMime = pickSupportedMimeType();
+    const recorder = preferredMime
+      ? new MediaRecorder(stream, { mimeType: preferredMime })
+      : new MediaRecorder(stream);
+
+    state.activeMimeType = recorder.mimeType || preferredMime || "audio/webm";
+    state.mediaRecorder = recorder;
+    state.recordStartedAt = Date.now();
+    state.isRecording = true;
+
+    recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) {
+        state.recordChunks.push(event.data);
+      }
+    };
+
+    recorder.onstop = () => {
+      const durationMs = Date.now() - state.recordStartedAt;
+      const mimeType = state.activeMimeType;
+      const chunks = state.recordChunks.slice();
+      state.isRecording = false;
+      cleanupMicStream();
+
+      if (durationMs < MIN_RECORD_MS || chunks.length === 0) {
+        updatePttUi("idle", "Hold slightly longer while speaking.");
+        showToast("Clip too short — hold button while speaking.", "warn", 2800);
+        return;
+      }
+
+      const blob = new Blob(chunks, { type: mimeType });
+      processRecordedAudio(blob, mimeType);
+    };
+
+    recorder.start();
+    updatePttUi("recording", "Recording 0:00 / 0:30");
+    setPipelineStage("listening", "active");
+
+    state.recordTimerId = window.setInterval(() => {
+      const elapsed = Date.now() - state.recordStartedAt;
+      dom.pttTimer.textContent = `Recording ${formatSeconds(elapsed)} / 0:30`;
+    }, 250);
+
+    state.recordMaxTimerId = window.setTimeout(() => {
+      if (state.isRecording) {
+        showToast("Reached 30s limit — sending recording.", "info", 2400);
+        stopRecording();
+      }
+    }, MAX_RECORD_MS);
+  } catch (err) {
+    cleanupMicStream();
+    state.isRecording = false;
+    updatePttUi("idle");
+
+    if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+      showToast("Microphone permission denied — use Quick Actions below.", "error", 5000);
+    } else if (err.name === "NotFoundError") {
+      showToast("No microphone found — use Quick Actions below.", "warn", 4500);
+    } else {
+      showToast(`Mic error: ${err.message}`, "error", 4500);
+    }
+  }
+}
+
+function stopRecording() {
+  if (!state.isRecording || !state.mediaRecorder) return;
+  try {
+    if (state.mediaRecorder.state !== "inactive") {
+      state.mediaRecorder.stop();
+    }
+  } catch {
+    state.isRecording = false;
+    cleanupMicStream();
+    updatePttUi("idle");
+  }
+}
+
+function isTypingTarget(target) {
+  if (!target) return false;
+  const tag = (target.tagName || "").toUpperCase();
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    Boolean(target.isContentEditable)
+  );
 }
 
 /* ---------- Live Polling (GET /api/incidents) ---------- */
@@ -1086,6 +1422,36 @@ function bindCoreEvents() {
 
   dom.btnStopAudio.addEventListener("click", stopSpeaking);
 
+  for (const btn of dom.langButtons) {
+    btn.addEventListener("click", () => setLanguageHint(btn.dataset.lang));
+  }
+
+  dom.btnPtt.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    startRecording();
+  });
+  dom.btnPtt.addEventListener("pointerup", stopRecording);
+  dom.btnPtt.addEventListener("pointercancel", stopRecording);
+  dom.btnPtt.addEventListener("pointerleave", () => {
+    if (state.isRecording) stopRecording();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.code === "Space" && !event.repeat && !isTypingTarget(event.target)) {
+      event.preventDefault();
+      state.spaceHeld = true;
+      startRecording();
+    }
+  });
+
+  document.addEventListener("keyup", (event) => {
+    if (event.code === "Space" && state.spaceHeld) {
+      event.preventDefault();
+      state.spaceHeld = false;
+      stopRecording();
+    }
+  });
+
   dom.btnCopyDiff.addEventListener("click", async () => {
     const inc = getSelectedIncident();
     if (!inc || !inc.unified_diff) {
@@ -1121,6 +1487,7 @@ function initDashboard() {
   }
 
   bindCoreEvents();
+  setLanguageHint(state.languageHint);
   renderAll();
   setPipelineStage("trace_received", "done");
 
