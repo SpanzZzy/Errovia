@@ -5,6 +5,8 @@
    ========================================================================== */
 
 const STORAGE_KEY = "oncall_copilot_state_v1";
+const POLL_INTERVAL_MS = 5000;
+const API_TIMEOUT_MS = 18000;
 const PIPELINE_STAGES = [
   "trace_received",
   "analysing_commit",
@@ -124,12 +126,15 @@ const state = {
   selectedId: null,
   filter: "all",
   storageMode: "syncing",
+  apiAvailable: null,
   languageHint: "en-IN",
   isArmed: false,
   isRecording: false,
   isBusy: false,
   lastSpokenText: "",
   seenIds: new Set(),
+  pollTimerId: null,
+  isPolling: false,
 };
 
 /* ---------- Cached DOM References ---------- */
@@ -531,7 +536,278 @@ function renderAll() {
   renderActiveDetail();
 }
 
-/* ---------- Core UI Event Listeners (Filter & Copy) ---------- */
+/* ---------- Core API Client (relative /api/* only) ---------- */
+
+async function fetchJson(url, options = {}, timeoutMs = API_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+      },
+    });
+
+    const rawText = await response.text();
+    let data = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+    }
+
+    if (!response.ok) {
+      const serverMsg =
+        data && typeof data.error === "string"
+          ? data.error
+          : `Request failed (${response.status})`;
+      const err = new Error(serverMsg);
+      err.status = response.status;
+      err.payload = data;
+      throw err;
+    }
+
+    if (!data || typeof data !== "object") {
+      throw new Error("Server returned an unexpected non-JSON response.");
+    }
+
+    return data;
+  } catch (err) {
+    if (err.name === "AbortError") {
+      const timeoutErr = new Error("Request timed out. Please retry.");
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/* Hook upgraded in Arm On-Call Mode commit to auto-speak new crashes. */
+function onNewIncidentArrived(_incident) {}
+
+/* ---------- Live Polling (GET /api/incidents) ---------- */
+
+async function pollIncidents({ manual = false } = {}) {
+  if (state.isPolling) return;
+  if (!manual && document.hidden) return;
+
+  state.isPolling = true;
+  if (manual) dom.btnRefresh.disabled = true;
+
+  try {
+    const data = await fetchJson("/api/incidents", { method: "GET" }, 10000);
+    if (!Array.isArray(data.incidents)) {
+      throw new Error("Malformed /api/incidents response.");
+    }
+
+    state.apiAvailable = true;
+    setStorageBadge(data.storage_mode || "memory");
+
+    let newestArrival = null;
+    for (const raw of data.incidents) {
+      const normalized = normalizeIncident(raw);
+      if (!normalized) continue;
+
+      const isNew = !state.seenIds.has(normalized.incident_id);
+      if (isNew) {
+        state.seenIds.add(normalized.incident_id);
+        if (!newestArrival) newestArrival = normalized;
+      }
+      upsertIncidentLocal(normalized);
+    }
+
+    if (!state.selectedId && state.incidents.length > 0) {
+      state.selectedId = state.incidents[0].incident_id;
+    }
+
+    renderAll();
+
+    if (manual) {
+      showToast(`Synced ${data.incidents.length} incident(s).`, "success", 2400);
+    }
+
+    if (newestArrival && state.incidents.length > 0) {
+      setPipelineStage("trace_received", "done");
+      onNewIncidentArrived(newestArrival);
+    }
+  } catch (err) {
+    state.apiAvailable = false;
+    setStorageBadge("demo-preview");
+    if (manual) {
+      showToast(
+        `Backend unavailable (${err.message}). Showing cached preview.`,
+        "warn",
+        4000
+      );
+    }
+  } finally {
+    state.isPolling = false;
+    if (manual) dom.btnRefresh.disabled = false;
+  }
+}
+
+function startPolling() {
+  if (state.pollTimerId) window.clearInterval(state.pollTimerId);
+  state.pollTimerId = window.setInterval(() => {
+    pollIncidents({ manual: false });
+  }, POLL_INTERVAL_MS);
+}
+
+/* ---------- Manual Crash Paste Box (POST /api/webhook-crash) ---------- */
+
+function fillSampleCrash(key) {
+  const sample = SAMPLE_CRASHES[key];
+  if (!sample) return;
+  dom.inputService.value = sample.service;
+  dom.inputCommit.value = sample.commit_sha;
+  dom.inputError.value = sample.error_message;
+  dom.inputTrace.value = sample.stack_trace;
+  showToast(`Loaded ${key === "payment" ? "payment.js:42" : "orders.js:27"} sample trace.`, "info", 2200);
+}
+
+async function handlePasteSubmit(event) {
+  event.preventDefault();
+  if (state.isBusy) return;
+
+  const service = dom.inputService.value.trim() || "checkout-api";
+  const commit_sha = dom.inputCommit.value.trim() || "a1b2c3d";
+  const error_message = dom.inputError.value.trim();
+  const stack_trace = dom.inputTrace.value.trim();
+
+  if (!error_message && !stack_trace) {
+    showToast("Paste a stack trace or enter an error message first.", "warn");
+    dom.inputTrace.focus();
+    return;
+  }
+
+  state.isBusy = true;
+  dom.btnSubmitTrace.disabled = true;
+  dom.btnSubmitTrace.textContent = "Analyzing…";
+  setPipelineStage("trace_received", "active");
+
+  const payload = {
+    service,
+    error_message: error_message || stack_trace.split(/\r?\n/)[0] || "Production crash",
+    stack_trace,
+    commit_sha,
+    source: "dashboard_paste",
+    timestamp: new Date().toISOString(),
+  };
+
+  try {
+    setPipelineStage("analysing_commit", "active");
+    const incident = await fetchJson("/api/webhook-crash", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+
+    const saved = upsertIncidentLocal(incident);
+    if (!saved) throw new Error("Incident response missing incident_id.");
+
+    state.selectedId = saved.incident_id;
+    state.seenIds.add(saved.incident_id);
+    setStorageBadge(state.apiAvailable ? state.storageMode : "memory");
+    setPipelineStage("analysing_commit", "done");
+    renderAll();
+
+    showToast(
+      saved.is_duplicate
+        ? `Duplicate crash logged (×${saved.occurrence_count}): ${saved.file_path}:${saved.line_number}`
+        : `Triaged ${saved.file_path}:${saved.line_number}`,
+      "success"
+    );
+
+    onNewIncidentArrived(saved);
+  } catch (err) {
+    setPipelineStage("analysing_commit", "error");
+    showToast(`Could not analyze trace: ${err.message}`, "error", 5500);
+  } finally {
+    state.isBusy = false;
+    dom.btnSubmitTrace.disabled = false;
+    dom.btnSubmitTrace.textContent = "Analyze Stack Trace";
+  }
+}
+
+/* ---------- Draft PR & Notify (POST /api/draft-pr) ---------- */
+
+async function draftPrForSelected({ action = "draft_pr", notifyTeam = true } = {}) {
+  const inc = getSelectedIncident();
+  if (!inc) {
+    showToast("Select an incident before drafting a PR.", "warn");
+    return null;
+  }
+
+  if (action === "draft_pr" && inc.status === "pr_drafted" && inc.pr_url) {
+    showToast("PR is already drafted for this incident.", "info", 3000);
+    return inc;
+  }
+
+  if (state.isBusy) return null;
+  state.isBusy = true;
+  dom.btnDraftPr.disabled = true;
+  dom.btnDraftPr.textContent = action === "notify_only" ? "Notifying…" : "Drafting PR…";
+  setPipelineStage("drafting_pr", "active");
+
+  try {
+    const data = await fetchJson("/api/draft-pr", {
+      method: "POST",
+      body: JSON.stringify({
+        incident_id: inc.incident_id,
+        action,
+        file_path: inc.file_path,
+        patched_content: inc.patched_content,
+        title: `fix(${inc.service}): guard ${inc.file_path}:${inc.line_number}`,
+        root_cause: inc.root_cause,
+        severity: inc.severity,
+        unified_diff: inc.unified_diff,
+        notify_team: Boolean(notifyTeam),
+      }),
+    });
+
+    const updated = upsertIncidentLocal({
+      ...inc,
+      status: data.status || (action === "notify_only" ? "notified" : "pr_drafted"),
+      pr_url: data.pr_url ?? inc.pr_url,
+      pr_number: data.pr_number ?? inc.pr_number,
+      branch_name: data.branch_name ?? inc.branch_name,
+      team_notified: Boolean(data.team_notified),
+      notify_channel: data.notify_channel || inc.notify_channel,
+    });
+
+    setPipelineStage("drafting_pr", "done");
+    renderAll();
+
+    if (action === "notify_only") {
+      showToast(
+        `Team alerted${updated.notify_channel ? ` on ${updated.notify_channel}` : ""}.`,
+        "success"
+      );
+    } else {
+      const prLabel = updated.pr_number ? `PR #${updated.pr_number}` : "Draft PR";
+      const pingText = updated.team_notified ? " and team notified" : "";
+      showToast(`${prLabel} ready${pingText}!`, "success");
+    }
+
+    return updated;
+  } catch (err) {
+    setPipelineStage("drafting_pr", "error");
+    showToast(`Draft PR failed: ${err.message}`, "error", 5500);
+    return null;
+  } finally {
+    state.isBusy = false;
+    renderActiveDetail();
+  }
+}
+
+/* ---------- Core UI Event Listeners (Filter, Paste, Draft PR, Copy) ---------- */
 
 function bindCoreEvents() {
   for (const tab of dom.filterTabs) {
@@ -546,6 +822,25 @@ function bindCoreEvents() {
     });
   }
 
+  dom.btnRefresh.addEventListener("click", () => {
+    pollIncidents({ manual: true });
+  });
+
+  dom.btnSamplePayment.addEventListener("click", () => fillSampleCrash("payment"));
+  dom.btnSampleOrders.addEventListener("click", () => fillSampleCrash("orders"));
+
+  dom.btnClearTrace.addEventListener("click", () => {
+    dom.inputError.value = "";
+    dom.inputTrace.value = "";
+    dom.inputTrace.focus();
+  });
+
+  dom.pasteForm.addEventListener("submit", handlePasteSubmit);
+
+  dom.btnDraftPr.addEventListener("click", () => {
+    draftPrForSelected({ action: "draft_pr", notifyTeam: true });
+  });
+
   dom.btnCopyDiff.addEventListener("click", async () => {
     const inc = getSelectedIncident();
     if (!inc || !inc.unified_diff) {
@@ -557,6 +852,12 @@ function bindCoreEvents() {
       showToast("Unified diff copied to clipboard.", "success", 2500);
     } catch {
       showToast("Clipboard unavailable — select diff text manually.", "warn");
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      pollIncidents({ manual: false });
     }
   });
 }
@@ -577,6 +878,10 @@ function initDashboard() {
   bindCoreEvents();
   renderAll();
   setPipelineStage("trace_received", "done");
+
+  // Sync with backend immediately, then keep polling for live /demo-store/ crashes.
+  pollIncidents({ manual: false });
+  startPolling();
 }
 
 initDashboard();
