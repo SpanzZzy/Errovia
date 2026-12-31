@@ -1565,6 +1565,11 @@ html[data-theme="dark"] .tour-spotlight {
 .rv-sev-medium { background: rgba(201, 154, 73, 0.18); color: #9c6a12; }
 .rv-sev-low { background: rgba(78, 142, 110, 0.18); color: #1e6b4c; }
 
+html[data-theme="dark"] .text-danger { color: #f19a8a !important; }
+html[data-theme="dark"] .rv-sev-high { background: rgba(212, 106, 94, 0.22); color: #f4a496; }
+html[data-theme="dark"] .rv-sev-medium { background: rgba(201, 154, 73, 0.22); color: #f2cf83; }
+html[data-theme="dark"] .rv-sev-low { background: rgba(78, 142, 110, 0.24); color: #93d7b3; }
+
 /* ---------- Mobile Optimization ---------- */
 
 @media (max-width: 720px) {
@@ -1625,15 +1630,17 @@ html[data-theme="dark"] .tour-spotlight {
 
 @media (max-width: 440px) {
   .nav-brand span { display: none; }
-  .nav-item { padding: 6px 9px; font-size: 13px; }
+  .nav-item { padding: 8px 10px; font-size: 13px; min-height: 40px; }
   .nav-right { gap: 6px; }
   .hero-cta-group { width: 100%; }
-  .hero-cta-group button { flex: 1; }
+  .hero-cta-group button { flex: 1; min-height: 44px; }
+  .ws-mode-btn { min-height: 40px; }
   .rv-head .btn-secondary,
-  .rv-head .btn-primary { width: 100%; justify-content: center; }
+  .rv-head .btn-primary { width: 100%; justify-content: center; min-height: 42px; }
   .row-actions .btn-primary,
   .row-actions .btn-secondary,
-  .row-actions .chip-btn { flex: 1 1 auto; justify-content: center; }
+  .row-actions .chip-btn { flex: 1 1 auto; justify-content: center; min-height: 40px; }
+  .toast-stack { bottom: max(14px, env(safe-area-inset-bottom)); left: 12px; right: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
