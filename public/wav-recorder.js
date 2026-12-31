@@ -61,6 +61,17 @@ function encodeWav(samples, sampleRate) {
   return new Blob([view], { type: "audio/wav" });
 }
 
+const QUIET_RMS_THRESHOLD = 0.004;
+
+function computeRms(samples) {
+  if (!samples || samples.length === 0) return 0;
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    sumSq += samples[i] * samples[i];
+  }
+  return Math.sqrt(sumSq / samples.length);
+}
+
 export async function startWavRecorder() {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -91,7 +102,7 @@ export async function startWavRecorder() {
 
   return {
     stop() {
-      if (stopped) return { blob: new Blob([], { type: "audio/wav" }), mimeType: "audio/wav", durationMs: 0 };
+      if (stopped) return { blob: new Blob([], { type: "audio/wav" }), mimeType: "audio/wav", durationMs: 0, rms: 0, isQuiet: true };
       stopped = true;
       const durationMs = Date.now() - startedAt;
       const inputRate = ctx.sampleRate || 44100;
@@ -109,8 +120,9 @@ export async function startWavRecorder() {
         pos += c.length;
       }
       const resampled = downsample(merged, inputRate, TARGET_SAMPLE_RATE);
+      const rms = computeRms(resampled);
       const blob = encodeWav(resampled, TARGET_SAMPLE_RATE);
-      return { blob, mimeType: "audio/wav", durationMs };
+      return { blob, mimeType: "audio/wav", durationMs, rms, isQuiet: rms < QUIET_RMS_THRESHOLD };
     },
   };
 }

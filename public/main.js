@@ -1144,8 +1144,18 @@ async function processAudio(blob, mimeType) {
       await speakText(reply || "Say create fix, explain it, or ignore it.");
     }
   } catch (err) {
-    showVoiceFeedback("Error", err.message || "Try again.");
-    showToast(err.message || "Voice error.", "error", 4200);
+    const friendly =
+      err.name === "AbortError"
+        ? "Network timed out — check your connection and try again."
+        : err.status === 429
+          ? "Voice service is busy (1 req/sec). Wait a second and try again."
+          : err.status === 415
+            ? "Audio format error — hard refresh the page to use WAV."
+            : err.status === 503
+              ? "Voice key is not configured on this environment."
+              : err.message || "Try again.";
+    showVoiceFeedback("Error", friendly);
+    showToast(friendly, "error", 4200);
   } finally {
     setPttState("idle");
   }
@@ -1181,9 +1191,13 @@ function stopMic() {
   state.isRecording = false;
   cleanupMic();
   try {
-    const { blob, mimeType, durationMs } = wavRec.stop();
+    const { blob, mimeType, durationMs, isQuiet } = wavRec.stop();
     if (durationMs < MIN_RECORD_MS || !blob || blob.size < 800) {
       return setPttState("idle", "Hold longer while speaking.");
+    }
+    if (isQuiet) {
+      showToast("Mic sounded very quiet — move closer or check mute.", "info", 3200);
+      return setPttState("idle", "Mic too quiet — try speaking closer.");
     }
     processAudio(blob, mimeType);
   } catch {

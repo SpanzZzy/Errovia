@@ -170,7 +170,7 @@
               <input id="pin-input" class="field-input" type="text" maxlength="6" placeholder="e.g. 8K4M9Q" autocomplete="off" style="text-transform:uppercase;letter-spacing:0.14em;font-weight:700;" />
               <button id="btn-pin-load" class="btn-secondary sm" type="button">Load PIN</button>
             </div>
-            <p id="pin-msg" class="rv-sub"></p>
+            <p id="pin-msg" class="rv-sub" aria-live="polite"></p>
           </div>
         </div>
       </section>
@@ -194,8 +194,9 @@
             <div class="row-actions">
               <button id="btn-tg-link" class="btn-primary sm" type="button">Open Telegram Bot ↗</button>
               <button id="btn-tg-verify" class="btn-secondary sm" type="button" hidden>Verify Linked</button>
+              <button id="btn-tg-test" class="chip-btn" type="button" hidden>Send Test Alert</button>
             </div>
-            <p id="tg-msg" class="rv-sub"></p>
+            <p id="tg-msg" class="rv-sub" aria-live="polite"></p>
           </div>
           <div class="rv-subcard">
             <div class="rv-item-head">
@@ -207,7 +208,7 @@
               <input id="dc-webhook" class="field-input" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" />
               <button id="btn-dc-save" class="btn-secondary sm" type="button">Save &amp; Test</button>
             </div>
-            <p id="dc-msg" class="rv-sub"></p>
+            <p id="dc-msg" class="rv-sub" aria-live="polite"></p>
           </div>
         </div>
       </section>
