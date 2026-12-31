@@ -39,46 +39,47 @@ const PIPELINE_STAGES = [
  */
 const SAMPLE_CRASHES = {
   payment: {
-    service: "checkout-api",
+    service: "demo-shop-victim",
     commit_sha: "a1b2c3d",
-    error_message: "TypeError: Cannot read properties of null (reading 'discountPercent')",
+    error_message: "Cannot read properties of null (reading 'trim')",
     stack_trace: [
-      "TypeError: Cannot read properties of null (reading 'discountPercent')",
-      "    at applyCoupon (/var/task/src/payment.js:42:15)",
-      "    at checkoutHandler (/var/task/src/routes/checkout.js:18:22)",
+      "TypeError: Cannot read properties of null (reading 'trim')",
+      "    at applyCoupon (src/payment.js:42:22)",
+      "    at handleCheckout (src/payment.js:78:25)",
+      "    at processTicksAndRejections (node:internal/process/task_queues:95:5)",
     ].join("\n"),
     preview: {
       incident_id: "inc_stub_payment_42",
-      fingerprint: "checkout-api:src/payment.js:42:TypeError",
+      fingerprint: "demo-shop-victim:src/payment.js:42:TypeError",
       occurrence_count: 1,
       is_duplicate: false,
       severity: "high",
-      service: "checkout-api",
+      service: "demo-shop-victim",
       file_path: "src/payment.js",
       line_number: 42,
       commit_sha: "a1b2c3d",
       root_cause:
-        "applyCoupon() dereferences coupon.discountPercent when coupon is null or undefined.",
+        "applyCoupon() calls coupon.trim().toUpperCase() without guarding against null or undefined when no promo code is provided.",
       spoken_alert:
-        "Checkout payment crashed at payment.js line 42 due to null coupon. Ready to draft PR.",
+        "Checkout crashed at payment.js line 42. Null coupon caused a 500 error. Ready to draft a PR.",
       unified_diff: [
         "--- a/src/payment.js",
         "+++ b/src/payment.js",
         "@@ -39,5 +39,8 @@ export function applyCoupon(total, coupon) {",
-        "+  if (!coupon || typeof coupon.discountPercent !== 'number') {",
+        "+  if (!coupon || typeof coupon !== 'string') {",
         "+    return total;",
         "+  }",
-        "   const discount = total * (coupon.discountPercent / 100);",
-        "   return Math.max(0, total - discount);",
+        "   const code = coupon.trim().toUpperCase();",
+        "   return applyPromoCode(total, code);",
         " }",
       ].join("\n"),
       patched_content: [
         "export function applyCoupon(total, coupon) {",
-        "  if (!coupon || typeof coupon.discountPercent !== 'number') {",
+        "  if (!coupon || typeof coupon !== 'string') {",
         "    return total;",
         "  }",
-        "  const discount = total * (coupon.discountPercent / 100);",
-        "  return Math.max(0, total - discount);",
+        "  const code = coupon.trim().toUpperCase();",
+        "  return applyPromoCode(total, code);",
         "}",
         "",
       ].join("\n"),
@@ -89,43 +90,44 @@ const SAMPLE_CRASHES = {
     },
   },
   orders: {
-    service: "orders-api",
+    service: "demo-shop-victim",
     commit_sha: "d4e5f6a",
-    error_message: "TypeError: Cannot read properties of undefined (reading 'email')",
+    error_message: "Cannot read properties of undefined (reading 'toLowerCase')",
     stack_trace: [
-      "TypeError: Cannot read properties of undefined (reading 'email')",
-      "    at createOrder (/var/task/src/orders.js:27:24)",
+      "TypeError: Cannot read properties of undefined (reading 'toLowerCase')",
+      "    at sendOrderConfirmation (src/orders.js:27:31)",
+      "    at getOrderReceipt (src/orders.js:54:18)",
       "    at processTicksAndRejections (node:internal/process/task_queues:95:5)",
     ].join("\n"),
     preview: {
       incident_id: "inc_stub_orders_27",
-      fingerprint: "orders-api:src/orders.js:27:TypeError",
+      fingerprint: "demo-shop-victim:src/orders.js:27:TypeError",
       occurrence_count: 1,
       is_duplicate: false,
       severity: "high",
-      service: "orders-api",
+      service: "demo-shop-victim",
       file_path: "src/orders.js",
       line_number: 27,
       commit_sha: "d4e5f6a",
       root_cause:
-        "createOrder() accesses user.email before awaiting getUser(), leaving user undefined.",
+        "getUserById(userId) is async, but orders.js:27 omits await, leaving user.email undefined.",
       spoken_alert:
-        "Orders service crashed at orders.js line 27 from missing await. Ready to draft PR.",
+        "Order emails crashed at orders.js line 27. Missing await on getUserById left user.email undefined.",
       unified_diff: [
         "--- a/src/orders.js",
         "+++ b/src/orders.js",
-        "@@ -24,5 +24,6 @@ export async function createOrder(userId, items) {",
-        "-  const user = getUser(userId);",
-        "+  const user = await getUser(userId);",
-        "+  if (!user) throw new Error('User not found');",
-        "   return { email: user.email, items };",
+        "@@ -24,5 +24,6 @@ export async function sendOrderConfirmation(userId) {",
+        "-  const user = getUserById(userId);",
+        "+  const user = await getUserById(userId);",
+        "+  if (!user?.email) throw new Error('User email not found');",
+        "   return user.email.toLowerCase();",
         " }",
       ].join("\n"),
       patched_content: [
-        "export async function createOrder(userId, items) {",
-        "  const user = await getUser(userId);",
-        "  if (!user) throw new Error('User not found');",
-        "  return { email: user.email, items };",
+        "export async function sendOrderConfirmation(userId) {",
+        "  const user = await getUserById(userId);",
+        "  if (!user?.email) throw new Error('User email not found');",
+        "  return user.email.toLowerCase();",
         "}",
         "",
       ].join("\n"),
@@ -146,6 +148,8 @@ const state = {
   storageMode: "syncing",
   apiAvailable: null,
   languageHint: "en-IN",
+  useKeyterms: true,
+  lastSttProvider: "",
   isArmed: false,
   isRecording: false,
   isBusy: false,
@@ -162,7 +166,10 @@ const state = {
   activeMimeType: "audio/webm",
   spaceHeld: false,
   seenIds: new Set(),
+  updatedIds: new Set(),
+  lastSyncedAt: null,
   pollTimerId: null,
+  syncClockTimerId: null,
   isPolling: false,
 };
 
@@ -175,6 +182,8 @@ const dom = {
   incidentFeed: document.getElementById("incident-feed"),
   filterTabs: Array.from(document.querySelectorAll(".filter-tab")),
   btnRefresh: document.getElementById("btn-refresh"),
+  pollIndicator: document.getElementById("poll-indicator"),
+  lastSyncedText: document.getElementById("last-synced-text"),
 
   detailEmpty: document.getElementById("detail-empty"),
   detailContent: document.getElementById("detail-content"),
@@ -191,8 +200,15 @@ const dom = {
   diffViewer: document.getElementById("diff-viewer"),
   btnCopyDiff: document.getElementById("btn-copy-diff"),
   btnDraftPr: document.getElementById("btn-draft-pr"),
+  btnNotifyOnly: document.getElementById("btn-notify-only"),
   detailPrLink: document.getElementById("detail-pr-link"),
   detailTeamPing: document.getElementById("detail-team-ping"),
+  detailPrMeta: document.getElementById("detail-pr-meta"),
+  detailBranchWrap: document.getElementById("detail-branch-wrap"),
+  detailBranchName: document.getElementById("detail-branch-name"),
+  detailChannelWrap: document.getElementById("detail-channel-wrap"),
+  detailChannelName: document.getElementById("detail-channel-name"),
+  detailAlertState: document.getElementById("detail-alert-state"),
 
   pasteForm: document.getElementById("paste-form"),
   inputService: document.getElementById("input-service"),
@@ -214,9 +230,11 @@ const dom = {
   ttsAudio: document.getElementById("tts-audio"),
 
   langButtons: Array.from(document.querySelectorAll(".lang-btn")),
+  btnKeytermsToggle: document.getElementById("btn-keyterms-toggle"),
   btnPtt: document.getElementById("btn-ptt"),
   pttTitle: document.getElementById("ptt-title"),
   pttTimer: document.getElementById("ptt-timer"),
+  sttProviderBadge: document.getElementById("stt-provider-badge"),
   intentBadge: document.getElementById("intent-badge"),
   transcriptText: document.getElementById("transcript-text"),
 
@@ -358,12 +376,51 @@ function setStorageBadge(mode) {
   if (mode === "demo-preview") {
     dom.storagePill.textContent = "Preview mode";
     dom.storagePill.classList.add("is-demo");
+  } else if (mode === "local-cache") {
+    dom.storagePill.textContent = "Cached locally";
+    dom.storagePill.classList.add("is-demo");
   } else if (mode === "syncing") {
     dom.storagePill.textContent = "Syncing…";
+  } else if (mode === "github-issues" || mode === "github") {
+    dom.storagePill.textContent = "Store: GitHub Issues";
+    dom.storagePill.classList.add("is-live");
   } else {
     dom.storagePill.textContent = `Store: ${mode}`;
     dom.storagePill.classList.add("is-live");
   }
+}
+
+function formatRelativeTime(timestamp) {
+  if (!timestamp) return "Waiting…";
+  const secs = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (secs < 5) return "Synced just now";
+  if (secs < 60) return `Synced ${secs}s ago`;
+  const mins = Math.floor(secs / 60);
+  return `Synced ${mins}m ago`;
+}
+
+function updatePollIndicator(status = "live") {
+  if (!dom.pollIndicator || !dom.lastSyncedText) return;
+  dom.pollIndicator.classList.remove("is-live", "is-polling", "is-offline");
+  dom.pollIndicator.classList.add(`is-${status}`);
+
+  if (status === "polling") {
+    dom.lastSyncedText.textContent = "Polling…";
+  } else if (status === "offline") {
+    dom.lastSyncedText.textContent = state.lastSyncedAt
+      ? `Offline • ${formatRelativeTime(state.lastSyncedAt)}`
+      : "Offline preview";
+  } else {
+    dom.lastSyncedText.textContent = formatRelativeTime(state.lastSyncedAt);
+  }
+}
+
+function markCardUpdated(incidentId) {
+  if (!incidentId) return;
+  state.updatedIds.add(incidentId);
+  window.setTimeout(() => {
+    state.updatedIds.delete(incidentId);
+  }, 1500);
 }
 
 /* ---------- Toast Alerts ---------- */
@@ -465,6 +522,7 @@ function renderIncidentFeed() {
     card.setAttribute("role", "listitem");
     card.className = "incident-card";
     if (inc.incident_id === state.selectedId) card.classList.add("is-selected");
+    if (state.updatedIds.has(inc.incident_id)) card.classList.add("is-updated");
 
     const sevClass = `badge-sev-${["critical", "high", "medium", "low"].includes(inc.severity) ? inc.severity : "high"}`;
     const statusClass = `badge-status-${["open", "pr_drafted", "notified", "dismissed"].includes(inc.status) ? inc.status : "open"}`;
@@ -540,6 +598,7 @@ function renderActiveDetail() {
   const alreadyDrafted = inc.status === "pr_drafted";
   dom.btnDraftPr.disabled = alreadyDrafted || state.isBusy;
   dom.btnDraftPr.textContent = alreadyDrafted ? "PR Already Drafted" : "Draft PR & Notify";
+  dom.btnNotifyOnly.disabled = state.isBusy;
   dom.chipDraftNotify.disabled = alreadyDrafted || state.isBusy;
   dom.chipDraftNotify.title = alreadyDrafted
     ? "A PR has already been drafted for this incident"
@@ -561,6 +620,25 @@ function renderActiveDetail() {
     dom.detailTeamPing.hidden = false;
   } else {
     dom.detailTeamPing.hidden = true;
+  }
+
+  const showMeta = Boolean(inc.branch_name || inc.notify_channel || inc.status === "pr_drafted" || inc.status === "notified");
+  dom.detailPrMeta.hidden = !showMeta;
+  if (showMeta) {
+    dom.detailBranchWrap.hidden = !inc.branch_name;
+    dom.detailBranchName.textContent = inc.branch_name || "—";
+
+    dom.detailChannelWrap.hidden = !inc.notify_channel;
+    dom.detailChannelName.textContent = inc.notify_channel || "—";
+
+    dom.detailAlertState.hidden = false;
+    if (inc.team_notified) {
+      dom.detailAlertState.className = "badge badge-ping";
+      dom.detailAlertState.textContent = "Alert delivered";
+    } else {
+      dom.detailAlertState.className = "badge badge-warn";
+      dom.detailAlertState.textContent = "Webhook not configured";
+    }
   }
 
   renderDiff(inc.unified_diff);
@@ -1206,6 +1284,7 @@ async function pollIncidents({ manual = false } = {}) {
 
   state.isPolling = true;
   if (manual) dom.btnRefresh.disabled = true;
+  updatePollIndicator("polling");
 
   try {
     const data = await fetchJson("/api/incidents", { method: "GET" }, 10000);
@@ -1214,17 +1293,28 @@ async function pollIncidents({ manual = false } = {}) {
     }
 
     state.apiAvailable = true;
+    state.lastSyncedAt = Date.now();
     setStorageBadge(data.storage_mode || "memory");
 
     let newestArrival = null;
+    let bumpedDuplicate = null;
     for (const raw of data.incidents) {
       const normalized = normalizeIncident(raw);
       if (!normalized) continue;
 
+      const existing = state.incidents.find(
+        (item) => item.incident_id === normalized.incident_id
+      );
       const isNew = !state.seenIds.has(normalized.incident_id);
       if (isNew) {
         state.seenIds.add(normalized.incident_id);
+        markCardUpdated(normalized.incident_id);
         if (!newestArrival) newestArrival = normalized;
+      } else if (existing && normalized.occurrence_count > existing.occurrence_count) {
+        markCardUpdated(normalized.incident_id);
+        bumpedDuplicate = normalized;
+      } else if (existing && normalized.status !== existing.status) {
+        markCardUpdated(normalized.incident_id);
       }
       upsertIncidentLocal(normalized);
     }
@@ -1234,9 +1324,16 @@ async function pollIncidents({ manual = false } = {}) {
     }
 
     renderAll();
+    updatePollIndicator("live");
 
     if (manual) {
       showToast(`Synced ${data.incidents.length} incident(s).`, "success", 2400);
+    } else if (bumpedDuplicate) {
+      showToast(
+        `Crash repeated (×${bumpedDuplicate.occurrence_count}): ${bumpedDuplicate.file_path}:${bumpedDuplicate.line_number}`,
+        "warn",
+        3800
+      );
     }
 
     if (newestArrival && state.incidents.length > 0) {
@@ -1246,6 +1343,7 @@ async function pollIncidents({ manual = false } = {}) {
   } catch (err) {
     state.apiAvailable = false;
     setStorageBadge("demo-preview");
+    updatePollIndicator("offline");
     if (manual) {
       showToast(
         `Backend unavailable (${err.message}). Showing cached preview.`,
@@ -1264,6 +1362,11 @@ function startPolling() {
   state.pollTimerId = window.setInterval(() => {
     pollIncidents({ manual: false });
   }, POLL_INTERVAL_MS);
+
+  if (state.syncClockTimerId) window.clearInterval(state.syncClockTimerId);
+  state.syncClockTimerId = window.setInterval(() => {
+    if (state.apiAvailable) updatePollIndicator("live");
+  }, 10000);
 }
 
 /* ---------- Manual Crash Paste Box (POST /api/webhook-crash) ---------- */
@@ -1358,7 +1461,12 @@ async function draftPrForSelected({ action = "draft_pr", notifyTeam = true } = {
   if (state.isBusy) return null;
   state.isBusy = true;
   dom.btnDraftPr.disabled = true;
-  dom.btnDraftPr.textContent = action === "notify_only" ? "Notifying…" : "Drafting PR…";
+  dom.btnNotifyOnly.disabled = true;
+  if (action === "notify_only") {
+    dom.btnNotifyOnly.textContent = "Notifying…";
+  } else {
+    dom.btnDraftPr.textContent = "Drafting PR…";
+  }
   setPipelineStage("drafting_pr", "active");
 
   try {
@@ -1387,27 +1495,43 @@ async function draftPrForSelected({ action = "draft_pr", notifyTeam = true } = {
       notify_channel: data.notify_channel || inc.notify_channel,
     });
 
+    markCardUpdated(updated.incident_id);
     setPipelineStage("drafting_pr", "done");
     renderAll();
 
     if (action === "notify_only") {
       showToast(
-        `Team alerted${updated.notify_channel ? ` on ${updated.notify_channel}` : ""}.`,
-        "success"
+        updated.team_notified
+          ? `Team alerted${updated.notify_channel ? ` on ${updated.notify_channel}` : ""}.`
+          : "No team webhook configured yet (TEAM_WEBHOOK_URL).",
+        updated.team_notified ? "success" : "warn"
       );
     } else {
       const prLabel = updated.pr_number ? `PR #${updated.pr_number}` : "Draft PR";
-      const pingText = updated.team_notified ? " and team notified" : "";
+      const pingText = updated.team_notified
+        ? ` and team notified${updated.notify_channel ? ` (${updated.notify_channel})` : ""}`
+        : "";
       showToast(`${prLabel} ready${pingText}!`, "success");
     }
 
     return updated;
   } catch (err) {
     setPipelineStage("drafting_pr", "error");
-    showToast(`Draft PR failed: ${err.message}`, "error", 5500);
+    if (err.status === 503) {
+      showToast(
+        "GitHub not configured on server (check GITHUB_TOKEN & DEMO_REPO_OWNER in Vercel).",
+        "error",
+        6500
+      );
+    } else if (err.status === 502) {
+      showToast(`GitHub API error: ${err.message}`, "error", 6000);
+    } else {
+      showToast(`Draft PR failed: ${err.message}`, "error", 5500);
+    }
     return null;
   } finally {
     state.isBusy = false;
+    dom.btnNotifyOnly.textContent = "Notify Only";
     renderActiveDetail();
   }
 }
@@ -1444,6 +1568,10 @@ function bindCoreEvents() {
 
   dom.btnDraftPr.addEventListener("click", () => {
     draftPrForSelected({ action: "draft_pr", notifyTeam: true });
+  });
+
+  dom.btnNotifyOnly.addEventListener("click", () => {
+    draftPrForSelected({ action: "notify_only", notifyTeam: true });
   });
 
   dom.btnArmMode.addEventListener("click", toggleArmMode);
