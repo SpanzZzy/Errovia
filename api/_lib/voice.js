@@ -374,7 +374,7 @@ export async function transcribeWithGnaniStt({
   const timer = setTimeout(() => controller.abort(), GNANI_CONFIG.sttTimeoutMs);
 
   try {
-    const response = await fetch(`${GNANI_CONFIG.baseUrl}${GNANI_CONFIG.sttPath}`, {
+    let response = await fetch(`${GNANI_CONFIG.baseUrl}${GNANI_CONFIG.sttPath}`, {
       method: "POST",
       headers: {
         [GNANI_CONFIG.authHeader]: apiKey
@@ -382,6 +382,19 @@ export async function transcribeWithGnaniStt({
       body: form,
       signal: controller.signal
     });
+
+    // Gnani Free/PAYG tier limits to 1 req/sec & 1 active request; retry once after 1.1s on 429
+    if (response.status === 429) {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      response = await fetch(`${GNANI_CONFIG.baseUrl}${GNANI_CONFIG.sttPath}`, {
+        method: "POST",
+        headers: {
+          [GNANI_CONFIG.authHeader]: apiKey
+        },
+        body: form,
+        signal: controller.signal
+      });
+    }
 
     const rawBody = await response.text();
     let data = {};
@@ -393,13 +406,15 @@ export async function transcribeWithGnaniStt({
 
     if (!response.ok) {
       const errDetail =
-        typeof data.error === "string"
-          ? data.error
-          : data.error?.message ||
-            data.message ||
-            data.detail ||
-            (data.error ? JSON.stringify(data.error) : "") ||
-            `Gnani STT failed with HTTP ${response.status}`;
+        response.status === 429
+          ? "Gnani STT rate limited (1 req/sec and 1 active request at a time on Free/PAYG tier). Please wait a moment and try again."
+          : typeof data.error === "string"
+            ? data.error
+            : data.error?.message ||
+              data.message ||
+              data.detail ||
+              (data.error ? JSON.stringify(data.error) : "") ||
+              `Gnani STT failed with HTTP ${response.status}`;
       const err = new Error(errDetail);
       err.status = response.status === 403 ? 403 : response.status === 429 ? 429 : 502;
       err.upstreamStatus = response.status;

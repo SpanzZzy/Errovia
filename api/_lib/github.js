@@ -195,6 +195,9 @@ export async function listPersistedIncidents() {
     const parsed = parseIncidentFromIssueBody(item.body);
     if (parsed) {
       incidents.push({
+        branch_name: null,
+        team_notified: false,
+        notify_channel: null,
         ...parsed,
         _issue_number: item.number,
         _updated_at: item.updated_at || "",
