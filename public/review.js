@@ -33,6 +33,7 @@ export function initReviewer({ notify, onStateChange }) {
     alertsPanel: document.getElementById("alerts-panel"),
     btnTgLink: document.getElementById("btn-tg-link"),
     btnTgVerify: document.getElementById("btn-tg-verify"),
+    btnTgTest: document.getElementById("btn-tg-test"),
     tgStatus: document.getElementById("tg-status"),
     tgMsg: document.getElementById("tg-msg"),
     dcWebhook: document.getElementById("dc-webhook"),
@@ -138,12 +139,15 @@ export function initReviewer({ notify, onStateChange }) {
     if (state.alerts.telegramChatId) {
       el.tgStatus.textContent = `Linked: ${state.alerts.telegramLabel || "Telegram"}`;
       el.btnTgVerify.hidden = true;
+      if (el.btnTgTest) el.btnTgTest.hidden = false;
     } else if (state.alerts.telegramToken) {
       el.tgStatus.textContent = "Tap Start in Telegram";
       el.btnTgVerify.hidden = false;
+      if (el.btnTgTest) el.btnTgTest.hidden = true;
     } else {
       el.tgStatus.textContent = "Simplest · 1 click";
       el.btnTgVerify.hidden = true;
+      if (el.btnTgTest) el.btnTgTest.hidden = true;
     }
     el.dcWebhook.value = state.alerts.discordWebhook || "";
     el.dcStatus.textContent = state.alerts.discordWebhook ? "Connected" : "Webhook URL";
@@ -227,6 +231,32 @@ export function initReviewer({ notify, onStateChange }) {
       el.tgMsg.textContent = err.message || "Verification failed.";
     } finally {
       el.btnTgVerify.disabled = false;
+    }
+  }
+
+  async function sendTestTelegramAlert() {
+    if (!el.btnTgTest) return;
+    el.btnTgTest.disabled = true;
+    el.tgMsg.textContent = "Sending test ping to Telegram…";
+    try {
+      const res = await fetch("/api/alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "test_telegram",
+          telegram_token: state.alerts.telegramToken,
+          telegram_chat_id: state.alerts.telegramChatId,
+          repo_url: el.repoUrl.value.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Telegram test alert failed.");
+      el.tgMsg.textContent = "Test alert sent to Telegram!";
+      toast("Telegram test alert sent!", "success");
+    } catch (err) {
+      el.tgMsg.textContent = err.message || "Could not send Telegram test alert.";
+    } finally {
+      el.btnTgTest.disabled = false;
     }
   }
 
@@ -599,7 +629,15 @@ export function initReviewer({ notify, onStateChange }) {
             el.repoPrompt.value = basePrompt ? `${basePrompt} ${liveTranscript}` : liveTranscript;
             toast("Transcribed via browser speech!", "success");
           } else {
-            toast(data.error || "Could not hear clear speech. Please try again.", "error");
+            const friendly =
+              res.status === 429
+                ? "Voice service is busy (1 req/sec). Wait a second and try again."
+                : res.status === 415
+                  ? "Audio format error — please hard refresh the page."
+                  : res.status === 503
+                    ? "Voice server key is not configured on this environment."
+                    : data.error || "Could not hear clear speech. Move closer to your mic or try typing.";
+            toast(friendly, "error");
           }
         } catch (err) {
           if (liveTranscript) {
@@ -646,6 +684,7 @@ export function initReviewer({ notify, onStateChange }) {
   });
   el.btnTgLink?.addEventListener("click", startTelegramLink);
   el.btnTgVerify?.addEventListener("click", verifyTelegramLink);
+  el.btnTgTest?.addEventListener("click", sendTestTelegramAlert);
   el.btnDcSave?.addEventListener("click", saveAndTestDiscord);
   el.form.addEventListener("submit", analyzeRepo);
   el.btnDemo?.addEventListener("click", runDemo);
