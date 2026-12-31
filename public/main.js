@@ -3,6 +3,8 @@
    Plain ES module, zero build step, relative /api/* routes only.
    ========================================================================== */
 
+import { initReviewer } from "./review.js";
+
 const STORAGE_KEY = "oncall_copilot_state_v1";
 const THEME_KEY = "errovia_theme_v3";
 const TIP_KEY = "errovia_hide_tip_v1";
@@ -252,6 +254,12 @@ const dom = {
   btnKeytermsToggle: document.getElementById("btn-keyterms-toggle"),
 
   btnHeroOpen: document.getElementById("btn-hero-open"),
+  btnNavDemo: document.getElementById("btn-nav-demo"),
+  btnGuideReviewer: document.getElementById("btn-guide-reviewer"),
+  wsTabIncidents: document.getElementById("ws-tab-incidents"),
+  wsTabReviewer: document.getElementById("ws-tab-reviewer"),
+  wsPaneIncidents: document.getElementById("ws-pane-incidents"),
+  wsPaneReviewer: document.getElementById("ws-pane-reviewer"),
   btnStartTour: document.getElementById("btn-start-tour"),
   btnGuideTour: document.getElementById("btn-guide-tour"),
   tourOverlay: document.getElementById("tour-overlay"),
@@ -482,6 +490,34 @@ function upsertIncidentLocal(incoming, { fromServer = false } = {}) {
 }
 
 /* ---------- Navigation ---------- */
+
+let workspaceMode = "incidents";
+let reviewerController = null;
+
+function setWorkspaceMode(mode) {
+  const safe = mode === "reviewer" ? "reviewer" : "incidents";
+  workspaceMode = safe;
+  const isRev = safe === "reviewer";
+  if (dom.wsTabIncidents && dom.wsTabReviewer) {
+    dom.wsTabIncidents.classList.toggle("is-active", !isRev);
+    dom.wsTabIncidents.setAttribute("aria-selected", String(!isRev));
+    dom.wsTabReviewer.classList.toggle("is-active", isRev);
+    dom.wsTabReviewer.setAttribute("aria-selected", String(isRev));
+  }
+  if (dom.wsPaneIncidents && dom.wsPaneReviewer) {
+    dom.wsPaneIncidents.hidden = isRev;
+    dom.wsPaneReviewer.hidden = !isRev;
+    const activePane = isRev ? dom.wsPaneReviewer : dom.wsPaneIncidents;
+    // Re-trigger smooth CSS fadeSlide transition on every tab switch.
+    activePane.style.animation = "none";
+    void activePane.offsetWidth;
+    activePane.style.animation = "";
+  }
+  if (state.page === "workspace") {
+    const hash = isRev ? "#reviewer" : "#workspace";
+    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
+  }
+}
 
 function setPage(page) {
   const safe = dom.pages[page] ? page : "home";
@@ -1203,15 +1239,15 @@ const TOUR_STEPS = [
   },
   {
     page: "workspace",
-    selector: 'a.nav-item[href="review.html"]',
+    selector: "#ws-tab-reviewer",
     title: "5. Review any public repo",
-    body: "Open Reviewer (Demo-Dull-Bot) to scan any public GitHub repo, get up to 3 grouped issue suggestions, review incoming PRs, and approve or reject merges.",
+    body: "Switch right here to Repo Reviewer (Demo-Dull-Bot) to scan any public GitHub repo, get up to 3 grouped issues, review incoming PRs, and approve or reject merges.",
   },
   {
     page: "workspace",
-    selector: '.nav-right a[href="review.html?demo=1"]',
+    selector: "#btn-nav-demo",
     title: "6. Fast Demo & Alerts",
-    body: "Use the Demo button for an instant 1-click test without pasting links. Inside Reviewer, open Connect Alerts to link Telegram (@erroviabot) or paste a Discord webhook.",
+    body: "Tap Demo for an instant 1-click test without pasting links. Use Connect Alerts right beside the tabs to link Telegram (@erroviabot) or Discord webhooks.",
   },
   {
     page: "workspace",
@@ -1273,6 +1309,7 @@ function renderTourStep() {
   }
   if (step.page === "workspace") {
     dom.onboardingTip.hidden = true;
+    setWorkspaceMode("incidents");
     if (!dom.pasteDrawer.hidden) setPasteOpen(false);
   }
 
@@ -1320,6 +1357,22 @@ function bindEvents() {
   for (const el of dom.pageTargets) {
     el.addEventListener("click", () => setPage(el.dataset.pageTarget));
   }
+
+  dom.wsTabIncidents?.addEventListener("click", () => setWorkspaceMode("incidents"));
+  dom.wsTabReviewer?.addEventListener("click", () => setWorkspaceMode("reviewer"));
+  dom.btnGuideReviewer?.addEventListener("click", () => {
+    setPage("workspace");
+    setWorkspaceMode("reviewer");
+  });
+  const openFastDemo = () => {
+    setPage("workspace");
+    setWorkspaceMode("reviewer");
+    reviewerController?.runDemo();
+  };
+  dom.btnNavDemo?.addEventListener("click", openFastDemo);
+  document.querySelectorAll("[data-open-demo]").forEach((btn) => {
+    btn.addEventListener("click", openFastDemo);
+  });
 
   dom.btnHeroOpen.addEventListener("click", () => {
     let seenTour = false;
@@ -1441,7 +1494,7 @@ function bindEvents() {
       if (!dom.pasteDrawer.hidden) setPasteOpen(false);
       return;
     }
-    if (state.page === "workspace" && e.code === "Space" && !e.repeat && !isTyping(e.target)) {
+    if (state.page === "workspace" && workspaceMode === "incidents" && e.code === "Space" && !e.repeat && !isTyping(e.target)) {
       e.preventDefault();
       state.spaceHeld = true;
       startMic();
@@ -1495,7 +1548,16 @@ function init() {
   if (inc) state.lastSpokenText = inc.spoken_alert;
 
   const hash = window.location.hash.replace(/^#/, "");
-  setPage(dom.pages[hash] ? hash : "home");
+  const params = new URLSearchParams(window.location.search);
+  reviewerController = initReviewer({ notify: showToast });
+  if (hash === "reviewer" || params.get("demo") === "1") {
+    setPage("workspace");
+    setWorkspaceMode("reviewer");
+    if (params.get("demo") === "1") reviewerController?.runDemo();
+  } else {
+    setPage(dom.pages[hash] ? hash : "home");
+    setWorkspaceMode("incidents");
+  }
 
   pollIncidents({ manual: false });
   state.pollTimerId = window.setInterval(() => pollIncidents({ manual: false }), POLL_INTERVAL_MS);
