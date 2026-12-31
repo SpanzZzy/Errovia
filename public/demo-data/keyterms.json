@@ -1,5 +1,5 @@
 {
-  "description": "Default domain keyterms sent to Gnani Prisma v3.0 STT to improve accuracy on filenames, Git terms, and On-Call Co-Pilot commands.",
+  "description": "Default domain keyterms sent to Gnani Prisma v3.0 STT to improve accuracy on filenames, Git terms, and Errovia voice commands.",
   "keyterms": [
     "payment.js",
     "orders.js",
@@ -23,7 +23,7 @@
     "alert",
     "dismiss",
     "demo-shop-victim",
-    "On-Call Co-Pilot",
+    "Errovia",
     "deploy",
     "500 error",
     "checkout"

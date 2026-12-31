@@ -889,6 +889,19 @@ summary:focus-visible {
   margin-bottom: 3px;
 }
 
+.vf-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vf-copy-btn {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+}
+
 .vf-text {
   font-size: 14px;
   color: var(--ink);
