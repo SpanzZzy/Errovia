@@ -4,6 +4,7 @@
    ========================================================================== */
 
 import { initReviewer } from "./review.js";
+import { startWavRecorder } from "./wav-recorder.js";
 
 const STORAGE_KEY = "oncall_copilot_state_v1";
 const THEME_KEY = "errovia_theme_v3";
@@ -1155,28 +1156,11 @@ async function startMic() {
   if (!navigator.mediaDevices?.getUserMedia) return showToast("Mic unavailable — use the buttons.", "error", 3800);
   stopAudio();
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    state.mediaStream = stream;
-    state.recordChunks = [];
-    const mime = pickMime();
-    const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-    state.activeMimeType = rec.mimeType || mime || "audio/webm";
-    state.mediaRecorder = rec;
+    state.mediaRecorder = await startWavRecorder();
+    state.activeMimeType = "audio/wav";
     state.recordStartedAt = Date.now();
     state.isRecording = true;
 
-    rec.ondataavailable = (e) => { if (e.data?.size > 0) state.recordChunks.push(e.data); };
-    rec.onstop = () => {
-      const dur = Date.now() - state.recordStartedAt;
-      const chunks = state.recordChunks.slice();
-      const mimeType = state.activeMimeType;
-      state.isRecording = false;
-      cleanupMic();
-      if (dur < MIN_RECORD_MS || chunks.length === 0) return setPttState("idle", "Hold longer while speaking.");
-      processAudio(new Blob(chunks, { type: mimeType }), mimeType);
-    };
-
-    rec.start();
     setPttState("recording", "Recording 0:00 / 0:30");
     state.recordTimerId = window.setInterval(() => {
       const s = Math.floor((Date.now() - state.recordStartedAt) / 1000);
@@ -1193,11 +1177,16 @@ async function startMic() {
 
 function stopMic() {
   if (!state.isRecording || !state.mediaRecorder) return;
+  const wavRec = state.mediaRecorder;
+  state.isRecording = false;
+  cleanupMic();
   try {
-    if (state.mediaRecorder.state !== "inactive") state.mediaRecorder.stop();
+    const { blob, mimeType, durationMs } = wavRec.stop();
+    if (durationMs < MIN_RECORD_MS || !blob || blob.size < 800) {
+      return setPttState("idle", "Hold longer while speaking.");
+    }
+    processAudio(blob, mimeType);
   } catch {
-    state.isRecording = false;
-    cleanupMic();
     setPttState("idle");
   }
 }
