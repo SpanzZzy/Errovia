@@ -3,15 +3,14 @@
 **On-Call Co-Pilot** — a lightweight production bug triager and hands-free incident assistant built for small engineering teams and solo founders.
 
 - **Live App:** [errovia.vercel.app](https://errovia.vercel.app/)
-- **Demo Storefront:** [errovia.vercel.app/demo-store/](https://errovia.vercel.app/demo-store/)
-- **Target Victim Repo:** [demo-dal-bot/demo-shop-victim](https://github.com/demo-dal-bot/demo-shop-victim) (reset tag: `v1-broken-demo`)
+- **Target Victim Repo (includes DropMart Demo Shop):** [demo-dal-bot/demo-shop-victim](https://github.com/demo-dal-bot/demo-shop-victim) (reset tag: `v1-broken-demo`)
 
 ## What It Does
 
-1. **Detect:** Captures production crashes from the simulated storefront (`/demo-store/`), an external webhook (`POST /api/webhook-crash`), or manual stack-trace paste.
-2. **Explain:** Locates `file:line`, pulls source context and commit diff from `demo-shop-victim`, groups duplicate crashes, and summarizes the root cause in plain English.
+1. **Detect:** Captures production crashes via webhook (`POST /api/webhook-crash`) or manual stack-trace paste.
+2. **Review Repos (Demo-Dull-Bot):** Scans public GitHub repos, groups findings into max 3 issues, monitors PRs, and provides owner-controlled approval/merge flows.
 3. **Speak & Route:** Uses **Gnani AI** voice APIs to transcribe Push-to-Talk commands in English or Hinglish (**Prisma v3.0**), classify intent (**Evon v3.5** with `"reasoning_effort": "none"`), and speak concise summaries aloud (**Timbre v3.0**).
-4. **Fix Safely:** Opens a real, reviewable GitHub PR on `demo-shop-victim` (never auto-merged) and optionally notifies the team channel.
+4. **Alerts:** Links Telegram (1-click deep link `t.me/<bot>?start=...`) or Discord webhook URLs via `/api/alerts`.
 
 ## Architecture & API Contracts
 
@@ -35,7 +34,7 @@ Set these server-side only (never expose in `public/`):
 - `DEMO_REPO_OWNER` — e.g. `demo-dal-bot`
 - `DEMO_REPO_NAME` — `demo-shop-victim`
 - `DEMO_BASE_BRANCH` — `main`
-- Optional notifications: `DISCORD_WEBHOOK_URL` / `SLACK_WEBHOOK_URL` / `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`
+- Optional notifications: `DISCORD_WEBHOOK_URL` / `SLACK_WEBHOOK_URL` / `TELEGRAM_BOT_TOKEN` + `TELEGRAM_BOT_USERNAME` + `TELEGRAM_CHAT_ID`
 
 ## Local Check
 
@@ -49,4 +48,4 @@ node --check api/voice-stt.js api/voice-intent.js api/voice-tts.js api/_lib/voic
 
 - **Person A** (`frontend.ui`): `public/index.html`, `public/styles.css`, `public/main.js`, `public/assets/`
 - **Person B** (`backend.api`): `api/webhook-crash.js`, `api/incidents.js`, `api/draft-pr.js`, `api/_lib/{triager,github,notify}.js`, config files
-- **Person C** (`voice-engine`): `api/voice-{stt,tts,intent}.js`, `api/_lib/voice.js`, `public/demo-store/*`, `public/demo-data/*`, docs
+- **Person C** (`voice-engine`): `api/voice-{stt,tts,intent}.js`, `api/_lib/voice.js`, docs *(demo shop & sample data live in `demo-dal-bot/demo-shop-victim`)*

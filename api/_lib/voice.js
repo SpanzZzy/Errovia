@@ -66,9 +66,26 @@ const DEFAULT_KEYTERMS = [
   "getUserById",
   "PR",
   "pull request",
+  "draft PR",
   "rollback",
+  "hotfix",
+  "commit",
+  "diff",
+  "unified diff",
+  "stack trace",
+  "webhook",
+  "TypeError",
+  "null",
+  "Promise",
+  "await",
   "notify team",
-  "dismiss"
+  "alert",
+  "dismiss",
+  "demo-shop-victim",
+  "Errovia",
+  "deploy",
+  "500 error",
+  "checkout"
 ];
 
 let cachedKeyterms = null;

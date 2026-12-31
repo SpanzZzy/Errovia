@@ -22,11 +22,53 @@
       <a href="https://github.com/demo-dal-bot/demo-shop-victim" target="_blank" rel="noopener noreferrer">Target Repo ↗</a>
     </nav>
 
-    <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☾</button>
+    <div class="top-right">
+      <button id="btn-alerts-toggle" class="btn-secondary sm" type="button">Connect Alerts</button>
+      <button id="btn-run-demo" class="btn-primary sm" type="button" title="Run a fast demo without pasting any link">Demo</button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme">☾</button>
+    </div>
   </header>
 
   <main class="container">
     <!-- Hero / Step 1: Submit Repository -->
+    <section id="alerts-panel" class="card alerts-card" hidden aria-label="Connect Telegram or Discord alerts">
+      <div class="section-head">
+        <div>
+          <h2>Connect Repo Alerts</h2>
+          <p class="muted small">Get notified automatically when issues are published or contributors open a PR.</p>
+        </div>
+        <button id="btn-alerts-close" class="text-btn" type="button">Close</button>
+      </div>
+
+      <div class="alerts-grid">
+        <div class="alert-option">
+          <div class="item-head">
+            <strong>Telegram</strong>
+            <span id="tg-status" class="sev sev-low">Simplest · 1 click</span>
+          </div>
+          <p class="muted small">Tap below to open the bot in Telegram, hit <strong>Start</strong>, and your chat is linked for this repo.</p>
+          <div class="item-actions">
+            <button id="btn-tg-link" class="btn-primary sm" type="button">Open Telegram Bot ↗</button>
+            <button id="btn-tg-verify" class="btn-secondary sm" type="button" hidden>Verify Linked</button>
+          </div>
+          <p id="tg-msg" class="muted small"></p>
+        </div>
+
+        <div class="alert-option">
+          <div class="item-head">
+            <strong>Discord</strong>
+            <span id="dc-status" class="pill-muted">Webhook URL</span>
+          </div>
+          <p class="muted small">For teams on Discord — paste a channel webhook URL to get instant embeds.</p>
+          <div class="input-row">
+            <input id="dc-webhook" class="field" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" />
+            <button id="btn-dc-save" class="btn-secondary sm" type="button">Save &amp; Test</button>
+          </div>
+          <p id="dc-msg" class="muted small"></p>
+        </div>
+      </div>
+    </section>
+
     <section class="card hero-card">
       <div class="head-row">
         <div>
@@ -37,7 +79,7 @@
             and get up to <strong>3 grouped, actionable issues</strong>. Nothing is published or merged without your explicit approval.
           </p>
         </div>
-        <a href="https://github.com/demo-dal-bot/demo-shop-victim" target="_blank" rel="noopener noreferrer" class="btn-secondary">Open Victim Repo ↗</a>
+        <button id="btn-hero-demo" class="btn-secondary" type="button">Run Quick Demo →</button>
       </div>
 
       <form id="analyze-form" class="analyze-form" novalidate>

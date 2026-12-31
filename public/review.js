@@ -1,5 +1,6 @@
 const THEME_KEY = "errovia_theme_v3";
 const HISTORY_KEY = "demodullbot_history_v1";
+const ALERTS_KEY = "demodullbot_alerts_v1";
 
 const state = {
   currentRepoUrl: "https://github.com/demo-dal-bot/demo-shop-victim",
@@ -11,10 +12,29 @@ const state = {
   recorder: null,
   chunks: [],
   isRecording: false,
+  alerts: {
+    telegramToken: "",
+    telegramChatId: "",
+    telegramLabel: "",
+    discordWebhook: "",
+  },
 };
 
 const el = {
   themeToggle: document.getElementById("theme-toggle"),
+  btnAlertsToggle: document.getElementById("btn-alerts-toggle"),
+  btnAlertsClose: document.getElementById("btn-alerts-close"),
+  alertsPanel: document.getElementById("alerts-panel"),
+  btnRunDemo: document.getElementById("btn-run-demo"),
+  btnHeroDemo: document.getElementById("btn-hero-demo"),
+  btnTgLink: document.getElementById("btn-tg-link"),
+  btnTgVerify: document.getElementById("btn-tg-verify"),
+  tgStatus: document.getElementById("tg-status"),
+  tgMsg: document.getElementById("tg-msg"),
+  dcWebhook: document.getElementById("dc-webhook"),
+  btnDcSave: document.getElementById("btn-dc-save"),
+  dcStatus: document.getElementById("dc-status"),
+  dcMsg: document.getElementById("dc-msg"),
   form: document.getElementById("analyze-form"),
   repoUrl: document.getElementById("repo-url"),
   repoPrompt: document.getElementById("repo-prompt"),
@@ -54,6 +74,162 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   el.themeToggle.textContent = theme === "dark" ? "☀" : "☾";
   try { localStorage.setItem(THEME_KEY, theme); } catch {}
+}
+
+function saveAlerts() {
+  try { localStorage.setItem(ALERTS_KEY, JSON.stringify(state.alerts)); } catch {}
+}
+
+function loadAlerts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ALERTS_KEY) || "{}");
+    if (raw && typeof raw === "object") {
+      state.alerts = {
+        telegramToken: String(raw.telegramToken || ""),
+        telegramChatId: String(raw.telegramChatId || ""),
+        telegramLabel: String(raw.telegramLabel || ""),
+        discordWebhook: String(raw.discordWebhook || ""),
+      };
+    }
+  } catch {}
+}
+
+function renderAlertsUi() {
+  if (state.alerts.telegramChatId) {
+    el.tgStatus.textContent = `Linked: ${state.alerts.telegramLabel || "Telegram"}`;
+    el.btnTgVerify.hidden = true;
+  } else if (state.alerts.telegramToken) {
+    el.tgStatus.textContent = "Waiting for Start";
+    el.btnTgVerify.hidden = false;
+  } else {
+    el.tgStatus.textContent = "Simplest · 1 click";
+    el.btnTgVerify.hidden = true;
+  }
+  el.dcWebhook.value = state.alerts.discordWebhook || "";
+  el.dcStatus.textContent = state.alerts.discordWebhook ? "Connected" : "Webhook URL";
+  const count = (state.alerts.telegramChatId ? 1 : 0) + (state.alerts.discordWebhook ? 1 : 0);
+  el.btnAlertsToggle.textContent = count > 0 ? `Alerts (${count})` : "Connect Alerts";
+}
+
+async function dispatchRepoAlert(title, body) {
+  if (!state.alerts.discordWebhook && !state.alerts.telegramChatId && !state.alerts.telegramToken) return;
+  try {
+    await fetch("/api/alerts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "send",
+        repo_url: state.currentRepoUrl,
+        event_title: title,
+        event_body: body,
+        discord_webhook_url: state.alerts.discordWebhook,
+        telegram_token: state.alerts.telegramToken,
+        telegram_chat_id: state.alerts.telegramChatId,
+      }),
+    });
+  } catch {}
+}
+
+async function startTelegramLink() {
+  el.btnTgLink.disabled = true;
+  el.tgMsg.textContent = "Preparing Telegram link…";
+  try {
+    const res = await fetch("/api/alerts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "telegram_init", repo_url: el.repoUrl.value.trim() }),
+    });
+    const data = await res.json();
+    if (!data.configured) {
+      el.tgMsg.textContent = data.error || "Telegram bot not configured yet.";
+      return;
+    }
+    state.alerts.telegramToken = data.link_token;
+    state.alerts.telegramChatId = "";
+    saveAlerts();
+    renderAlertsUi();
+    window.open(data.deep_link, "_blank", "noopener,noreferrer");
+    el.tgMsg.textContent = `Opened @${data.bot_username} — tap Start in Telegram, then click Verify Linked.`;
+  } catch (err) {
+    el.tgMsg.textContent = err.message || "Could not create Telegram link.";
+  } finally {
+    el.btnTgLink.disabled = false;
+  }
+}
+
+async function verifyTelegramLink() {
+  if (!state.alerts.telegramToken) return;
+  el.btnTgVerify.disabled = true;
+  el.tgMsg.textContent = "Checking Telegram…";
+  try {
+    const res = await fetch("/api/alerts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "telegram_verify",
+        link_token: state.alerts.telegramToken,
+        repo_url: el.repoUrl.value.trim(),
+      }),
+    });
+    const data = await res.json();
+    if (data.linked) {
+      state.alerts.telegramChatId = data.chat_id;
+      state.alerts.telegramLabel = data.chat_label || "Telegram chat";
+      saveAlerts();
+      renderAlertsUi();
+      el.tgMsg.textContent = `Linked to ${state.alerts.telegramLabel}!`;
+      toast("Telegram alerts linked!");
+      pushHistory(`Linked Telegram alerts (${state.alerts.telegramLabel})`);
+    } else {
+      el.tgMsg.textContent = data.message || "Not linked yet — tap Start in Telegram first.";
+    }
+  } catch (err) {
+    el.tgMsg.textContent = err.message || "Verification failed.";
+  } finally {
+    el.btnTgVerify.disabled = false;
+  }
+}
+
+async function saveAndTestDiscord() {
+  const url = el.dcWebhook.value.trim();
+  if (!url) {
+    state.alerts.discordWebhook = "";
+    saveAlerts();
+    renderAlertsUi();
+    el.dcMsg.textContent = "Discord webhook cleared.";
+    return;
+  }
+  el.btnDcSave.disabled = true;
+  el.dcMsg.textContent = "Sending test message…";
+  try {
+    const res = await fetch("/api/alerts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "test_discord",
+        webhook_url: url,
+        repo_url: el.repoUrl.value.trim(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Discord test failed.");
+    state.alerts.discordWebhook = url;
+    saveAlerts();
+    renderAlertsUi();
+    el.dcMsg.textContent = "Saved & test message sent!";
+    toast("Discord alerts connected!");
+    pushHistory("Linked Discord webhook alerts");
+  } catch (err) {
+    el.dcMsg.textContent = err.message || "Invalid Discord webhook.";
+  } finally {
+    el.btnDcSave.disabled = false;
+  }
+}
+
+function runQuickDemo() {
+  el.repoUrl.value = "https://github.com/demo-dal-bot/demo-shop-victim";
+  el.repoPrompt.value = "Check checkout bugs, XSS issues, and validation gaps.";
+  analyzeRepo({ preventDefault() {} });
 }
 
 function saveHistory() {
@@ -178,6 +354,7 @@ async function publishIssue(issue, btn) {
     state.publishedIds.add(issue.id);
     if (data.published) {
       pushHistory(`Published issue #${data.issue_number}: ${issue.title}`);
+      dispatchRepoAlert(`Issue #${data.issue_number} Published`, `${issue.title}\n${data.issue_url || ""}`);
       toast(`Published issue #${data.issue_number}!`);
     } else {
       pushHistory(`Read-only suggestion generated for: ${issue.title}`);
@@ -238,6 +415,10 @@ async function fetchPrs() {
     renderStats();
     if (state.prs.length > 0) {
       toast(`Detected ${state.prs.length} open PR(s) on ${data.repo}.`);
+      dispatchRepoAlert(
+        `${state.prs.length} Open PR(s) on ${data.repo}`,
+        state.prs.slice(0, 3).map((p) => `#${p.number} ${p.title} (${p.html_url})`).join("\n")
+      );
     }
   } catch (err) {
     toast(err.message || "Could not check PRs.");
@@ -396,12 +577,25 @@ function init() {
   } catch {}
   applyTheme(theme);
   loadHistory();
+  loadAlerts();
   renderHistory();
+  renderAlertsUi();
   renderStats();
 
   el.themeToggle.addEventListener("click", () => {
     applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   });
+  el.btnAlertsToggle.addEventListener("click", () => {
+    el.alertsPanel.hidden = !el.alertsPanel.hidden;
+  });
+  el.btnAlertsClose.addEventListener("click", () => {
+    el.alertsPanel.hidden = true;
+  });
+  el.btnTgLink.addEventListener("click", startTelegramLink);
+  el.btnTgVerify.addEventListener("click", verifyTelegramLink);
+  el.btnDcSave.addEventListener("click", saveAndTestDiscord);
+  el.btnRunDemo.addEventListener("click", runQuickDemo);
+  el.btnHeroDemo.addEventListener("click", runQuickDemo);
   el.form.addEventListener("submit", analyzeRepo);
   el.btnVoice.addEventListener("click", toggleVoicePrompt);
   el.btnFillDemo.addEventListener("click", () => {
@@ -414,6 +608,10 @@ function init() {
     renderHistory();
     renderStats();
   });
+
+  if (new URLSearchParams(window.location.search).get("demo") === "1") {
+    runQuickDemo();
+  }
 }
 
 init();
