@@ -22,8 +22,10 @@ export const GNANI_CONFIG = {
   sttTimeoutMs: 12000,
   intentPath: "/v1/chat/completions",
   intentModel: "evon-v3.5",
+  intentTimeoutMs: 10000,
   ttsPath: "/api/v1/tts/inference",
   ttsModel: "timbre-v3.0",
+  ttsTimeoutMs: 12000,
   // Always use a timbre-v3.0 voice ID — never mix v2.5 voices with v3.0.
   defaultVoiceId: "Shivani"
 };
@@ -31,8 +33,7 @@ export const GNANI_CONFIG = {
 export const MAX_KEYTERMS = 200;
 
 const MIME_TO_EXT = {
-  "audio/webm": "webm",
-  "audio/mp4": "mp4",
+  "audio/mp4": "m4a",
   "audio/x-m4a": "m4a",
   "audio/m4a": "m4a",
   "audio/aac": "aac",
@@ -40,6 +41,7 @@ const MIME_TO_EXT = {
   "audio/wave": "wav",
   "audio/x-wav": "wav",
   "audio/ogg": "ogg",
+  "audio/flac": "flac",
   "audio/mpeg": "mp3",
   "audio/mp3": "mp3"
 };
@@ -64,9 +66,26 @@ const DEFAULT_KEYTERMS = [
   "getUserById",
   "PR",
   "pull request",
+  "draft PR",
   "rollback",
+  "hotfix",
+  "commit",
+  "diff",
+  "unified diff",
+  "stack trace",
+  "webhook",
+  "TypeError",
+  "null",
+  "Promise",
+  "await",
   "notify team",
-  "dismiss"
+  "alert",
+  "dismiss",
+  "demo-shop-victim",
+  "Errovia",
+  "deploy",
+  "500 error",
+  "checkout"
 ];
 
 let cachedKeyterms = null;
@@ -265,15 +284,21 @@ export function classifyIntentFallback(rawTranscript = "", filePath = "the affec
  * Strips codec parameters (e.g. "audio/webm;codecs=opus" -> "audio/webm")
  * and returns a clean MIME type plus matching filename extension.
  */
-export function normalizeAudioMime(rawMimeType = "audio/webm") {
-  const cleanMime = String(rawMimeType || "audio/webm")
+export function normalizeAudioMime(rawMimeType = "audio/wav") {
+  const cleanMime = String(rawMimeType || "audio/wav")
     .split(";")[0]
     .trim()
     .toLowerCase();
-  const safeMime = MIME_TO_EXT[cleanMime] ? cleanMime : "audio/webm";
+  if (!MIME_TO_EXT[cleanMime]) {
+    const err = new Error(
+      `Unsupported audio format (${cleanMime}). Please refresh the page — recording uses WAV now (supported: mp3, aac, ogg, m4a, flac, wav).`
+    );
+    err.status = 415;
+    throw err;
+  }
   return {
-    mimeType: safeMime,
-    extension: MIME_TO_EXT[safeMime]
+    mimeType: cleanMime,
+    extension: MIME_TO_EXT[cleanMime]
   };
 }
 
@@ -325,12 +350,9 @@ export async function transcribeWithGnaniStt({
   apiKey = process.env.GNANI_API_KEY
 }) {
   if (!apiKey) {
-    console.warn("[voice-stt] GNANI_API_KEY is not set; returning Sprint 2 stub response.");
-    return {
-      transcript: "Yes, draft a PR and notify the team.",
-      detected_language: mapSttLanguageCode(languageHint),
-      provider_used: "stub-no-key"
-    };
+    const err = new Error("Speech-to-text API key (GNANI_API_KEY) is not configured on this environment.");
+    err.status = 503;
+    throw err;
   }
 
   const { mimeType: cleanMime, extension } = normalizeAudioMime(mimeType);
@@ -370,13 +392,16 @@ export async function transcribeWithGnaniStt({
     }
 
     if (!response.ok) {
-      const err = new Error(
-        data.error?.message ||
-          data.message ||
-          data.detail ||
-          `Gnani STT failed with HTTP ${response.status}`
-      );
-      err.status = response.status === 403 ? 403 : 502;
+      const errDetail =
+        typeof data.error === "string"
+          ? data.error
+          : data.error?.message ||
+            data.message ||
+            data.detail ||
+            (data.error ? JSON.stringify(data.error) : "") ||
+            `Gnani STT failed with HTTP ${response.status}`;
+      const err = new Error(errDetail);
+      err.status = response.status === 403 ? 403 : response.status === 429 ? 429 : 502;
       err.upstreamStatus = response.status;
       err.upstreamBody = typeof data.raw === "string" ? data.raw.slice(0, 240) : data;
       throw err;
@@ -404,6 +429,200 @@ export async function transcribeWithGnaniStt({
       throw timeoutErr;
     }
     throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Calls live Gnani Evon v3.5 chat completions for intent routing
+ * with reasoning_effort: "none" for low-latency deterministic JSON output.
+ * Always falls back safely to classifyIntentFallback() on missing key,
+ * timeout, 403/5xx, or invalid JSON.
+ */
+export async function classifyIntentWithGnaniEvon({
+  transcript = "",
+  incidentId = null,
+  filePath = "the affected file",
+  rootCause = "",
+  unifiedDiff = "",
+  apiKey = process.env.GNANI_API_KEY
+}) {
+  const normalized = normalizeTranscript(transcript);
+  if (!normalized) {
+    return classifyIntentFallback("", filePath);
+  }
+  if (!apiKey) {
+    return classifyIntentFallback(normalized, filePath);
+  }
+
+  const systemPrompt = [
+    "You are the intent router for Errovia, an on-call incident assistant.",
+    "Return ONLY a single valid JSON object with keys: normalized_transcript, action, spoken_reply, confidence.",
+    'Allowed action values: "draft_pr", "draft_pr_and_notify", "notify_team", "read_diff", "dismiss", "unknown".',
+    "Handle English and Hinglish commands (e.g. 'Haan PR draft kar do aur team ko alert bhej do' -> 'draft_pr_and_notify', 'dismiss kar do' -> 'dismiss').",
+    "Normalize homophones like 'VR' -> 'PR'.",
+    "Keep spoken_reply concise (under 20 words, plain English)."
+  ].join(" ");
+
+  const userPayload = {
+    transcript: normalized,
+    incident_id: incidentId || null,
+    file_path: filePath || "the affected file",
+    root_cause: String(rootCause || "").slice(0, 300),
+    has_diff: Boolean(String(unifiedDiff || "").trim())
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GNANI_CONFIG.intentTimeoutMs);
+
+  try {
+    const response = await fetch(`${GNANI_CONFIG.baseUrl}${GNANI_CONFIG.intentPath}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        [GNANI_CONFIG.authHeader]: apiKey
+      },
+      body: JSON.stringify({
+        model: GNANI_CONFIG.intentModel,
+        reasoning_effort: "none",
+        temperature: 0,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: JSON.stringify(userPayload) }
+        ]
+      }),
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      console.warn(`[voice-intent] Evon returned HTTP ${response.status}; using fallback.`);
+      return classifyIntentFallback(normalized, filePath);
+    }
+
+    const data = await response.json();
+    const content = String(data?.choices?.[0]?.message?.content || "").trim();
+    const jsonMatch = content.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      return classifyIntentFallback(normalized, filePath);
+    }
+
+    const parsed = JSON.parse(jsonMatch[0]);
+    const action = ALLOWED_INTENT_ACTIONS.has(parsed.action) ? parsed.action : null;
+    if (!action) {
+      return classifyIntentFallback(normalized, filePath);
+    }
+
+    const confidence = Number(parsed.confidence);
+    return {
+      normalized_transcript: normalizeTranscript(parsed.normalized_transcript || normalized),
+      action,
+      spoken_reply:
+        String(parsed.spoken_reply || "").trim() ||
+        classifyIntentFallback(normalized, filePath).spoken_reply,
+      confidence: Number.isFinite(confidence)
+        ? Math.max(0, Math.min(1, confidence))
+        : 0.9
+    };
+  } catch (err) {
+    console.warn(`[voice-intent] Evon failed (${err.message || err}); using fallback.`);
+    return classifyIntentFallback(normalized, filePath);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Calls live Gnani Timbre v3.0 TTS (POST https://api.vachana.ai/api/v1/tts/inference).
+ * Falls back cleanly to a tiny silent WAV stub if GNANI_API_KEY is missing or upstream fails.
+ */
+export async function synthesizeWithGnaniTts({
+  text = "",
+  languageCode = "en-IN",
+  voiceId = GNANI_CONFIG.defaultVoiceId,
+  apiKey = process.env.GNANI_API_KEY
+}) {
+  const clippedText = String(text || "").trim().slice(0, MAX_TTS_CHARS);
+  if (!apiKey) {
+    return {
+      audio_base64: createSilentWavBase64(300, 8000),
+      mime_type: "audio/wav",
+      provider_used: "stub-no-key"
+    };
+  }
+
+  const safeLanguage = String(languageCode || "en-IN").trim() || "en-IN";
+  const safeVoice = String(voiceId || GNANI_CONFIG.defaultVoiceId).trim() || GNANI_CONFIG.defaultVoiceId;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GNANI_CONFIG.ttsTimeoutMs);
+
+  try {
+    const response = await fetch(`${GNANI_CONFIG.baseUrl}${GNANI_CONFIG.ttsPath}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        [GNANI_CONFIG.authHeader]: apiKey
+      },
+      body: JSON.stringify({
+        text: clippedText,
+        voice: safeVoice,
+        model: GNANI_CONFIG.ttsModel,
+        language: safeLanguage,
+        audio_config: {
+          sample_rate: 16000,
+          container: "wav"
+        }
+      }),
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      console.warn(`[voice-tts] Timbre returned HTTP ${response.status}; using silent stub.`);
+      return {
+        audio_base64: createSilentWavBase64(300, 8000),
+        mime_type: "audio/wav",
+        provider_used: "stub-fallback"
+      };
+    }
+
+    const contentType = String(response.headers.get("content-type") || "").toLowerCase();
+    if (contentType.startsWith("audio/") || contentType.includes("octet-stream")) {
+      const arrayBuf = await response.arrayBuffer();
+      const audioBase64 = Buffer.from(arrayBuf).toString("base64");
+      if (!audioBase64) throw new Error("Empty binary audio from Timbre TTS.");
+      return {
+        audio_base64: audioBase64,
+        mime_type: contentType.startsWith("audio/") ? contentType.split(";")[0].trim() : "audio/wav",
+        provider_used: "gnani-timbre-v3.0"
+      };
+    }
+
+    const data = await response.json();
+    const audioBase64 = String(
+      data.audio_base64 ?? data.audio ?? data.data?.audio_base64 ?? data.data?.audio ?? ""
+    ).trim();
+    if (!audioBase64) {
+      throw new Error("No audio_base64 returned by Timbre TTS.");
+    }
+    const mimeType = String(
+      data.mime_type ?? data.content_type ?? data.data?.mime_type ?? "audio/wav"
+    )
+      .split(";")[0]
+      .trim();
+
+    return {
+      audio_base64: audioBase64,
+      mime_type: mimeType || "audio/wav",
+      provider_used: "gnani-timbre-v3.0"
+    };
+  } catch (err) {
+    console.warn(`[voice-tts] Timbre failed (${err.message || err}); using silent stub.`);
+    return {
+      audio_base64: createSilentWavBase64(300, 8000),
+      mime_type: "audio/wav",
+      provider_used: "stub-fallback"
+    };
   } finally {
     clearTimeout(timer);
   }

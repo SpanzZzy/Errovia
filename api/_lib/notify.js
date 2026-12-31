@@ -12,8 +12,8 @@ export async function sendTeamAlert({
   pr_url = null,
   action = "draft_pr",
 }) {
-  const webhookUrl = process.env.TEAM_WEBHOOK_URL || "";
-  if (!webhookUrl.trim()) {
+  const webhookUrl = (process.env.TEAM_WEBHOOK_URL || "").trim();
+  if (!webhookUrl) {
     return {
       team_notified: false,
       notify_channel: null,

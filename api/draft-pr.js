@@ -112,7 +112,7 @@ export default async function handler(req, res) {
         status: "pr_drafted",
         pr_url: storedIncident.pr_url,
         pr_number: prNumberMatch ? Number(prNumberMatch[1]) : null,
-        branch_name: null,
+        branch_name: storedIncident.branch_name || null,
         team_notified: alertResult.team_notified,
         notify_channel: alertResult.notify_channel,
       });
@@ -152,11 +152,13 @@ export default async function handler(req, res) {
       await updatePersistedIncident(incident_id, {
         status: "pr_drafted",
         pr_url: prResult.pr_url,
+        branch_name: prResult.branch_name,
       }).catch(() => null);
     }
     markStubIncidentUpdated(incident_id, {
       status: "pr_drafted",
       pr_url: prResult.pr_url,
+      branch_name: prResult.branch_name,
     });
 
     let alertResult = { team_notified: false, notify_channel: null };

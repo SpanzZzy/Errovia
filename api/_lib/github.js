@@ -5,11 +5,16 @@ const MARKER_START = "<!-- ON_CALL_INCIDENT_JSON\n";
 const MARKER_END = "\n-->";
 
 function getRepoConfig() {
-  const token = process.env.GITHUB_TOKEN || "";
-  const owner = process.env.DEMO_REPO_OWNER || "";
-  const repo = process.env.DEMO_REPO_NAME || "demo-shop-victim";
-  const baseBranch = process.env.DEMO_BASE_BRANCH || "main";
+  const token = (process.env.GITHUB_TOKEN || "").trim();
+  const owner = (process.env.DEMO_REPO_OWNER || "").trim();
+  const repo = (process.env.DEMO_REPO_NAME || "demo-shop-victim").trim();
+  const baseBranch = (process.env.DEMO_BASE_BRANCH || "main").trim();
   return { token, owner, repo, baseBranch };
+}
+
+function repoPath() {
+  const { owner, repo } = getRepoConfig();
+  return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 }
 
 export function isGithubConfigured() {
@@ -87,7 +92,7 @@ export async function fetchRepoFile(filePath, ref) {
 
   try {
     const data = await githubRequest(
-      `/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(targetRef)}`
+      `${repoPath()}/contents/${encodedPath}?ref=${encodeURIComponent(targetRef)}`
     );
     if (!data || Array.isArray(data) || !data.content) return null;
     const content = Buffer.from(data.content, "base64").toString("utf8");
@@ -107,13 +112,13 @@ export async function fetchRecentCommitsForFile(filePath, limit = 3) {
 
   try {
     const commits = await githubRequest(
-      `/repos/${owner}/${repo}/commits?path=${encodeURIComponent(filePath)}&per_page=${limit}`
+      `${repoPath()}/commits?path=${encodeURIComponent(filePath)}&per_page=${limit}`
     );
     if (!Array.isArray(commits) || commits.length === 0) return null;
 
     const latest = commits[0];
     const detail = await githubRequest(
-      `/repos/${owner}/${repo}/commits/${latest.sha}`
+      `${repoPath()}/commits/${latest.sha}`
     );
 
     const fileEntry = Array.isArray(detail?.files)
@@ -179,7 +184,7 @@ export async function listPersistedIncidents() {
   const { owner, repo } = getRepoConfig();
 
   const items = await githubRequest(
-    `/repos/${owner}/${repo}/issues?labels=${encodeURIComponent(INCIDENT_LABEL)}&state=all&per_page=50`
+    `${repoPath()}/issues?labels=${encodeURIComponent(INCIDENT_LABEL)}&state=all&per_page=50`
   );
 
   if (!Array.isArray(items)) return [];
@@ -209,7 +214,7 @@ export async function upsertPersistedIncident(incident) {
   const { owner, repo } = getRepoConfig();
 
   const items = await githubRequest(
-    `/repos/${owner}/${repo}/issues?labels=${encodeURIComponent(INCIDENT_LABEL)}&state=all&per_page=50`
+    `${repoPath()}/issues?labels=${encodeURIComponent(INCIDENT_LABEL)}&state=all&per_page=50`
   );
 
   let matchedIssue = null;
@@ -233,7 +238,7 @@ export async function upsertPersistedIncident(incident) {
       occurrence_count: (existingIncident.occurrence_count || 1) + 1,
       is_duplicate: true,
     };
-    await githubRequest(`/repos/${owner}/${repo}/issues/${matchedIssue.number}`, {
+    await githubRequest(`${repoPath()}/issues/${matchedIssue.number}`, {
       method: "PATCH",
       body: { body: formatIncidentIssueBody(updated) },
     });
@@ -241,7 +246,7 @@ export async function upsertPersistedIncident(incident) {
   }
 
   const title = `[${incident.severity}] ${incident.service}: ${incident.file_path}:${incident.line_number}`;
-  await githubRequest(`/repos/${owner}/${repo}/issues`, {
+  await githubRequest(`${repoPath()}/issues`, {
     method: "POST",
     body: {
       title,
@@ -261,7 +266,7 @@ export async function updatePersistedIncident(incidentId, patchFields = {}) {
   const { owner, repo } = getRepoConfig();
 
   const items = await githubRequest(
-    `/repos/${owner}/${repo}/issues?labels=${encodeURIComponent(INCIDENT_LABEL)}&state=all&per_page=50`
+    `${repoPath()}/issues?labels=${encodeURIComponent(INCIDENT_LABEL)}&state=all&per_page=50`
   );
 
   if (!Array.isArray(items)) return null;
@@ -271,7 +276,7 @@ export async function updatePersistedIncident(incidentId, patchFields = {}) {
     const parsed = parseIncidentFromIssueBody(item.body);
     if (parsed && parsed.incident_id === incidentId) {
       const updated = { ...parsed, ...patchFields };
-      await githubRequest(`/repos/${owner}/${repo}/issues/${item.number}`, {
+      await githubRequest(`${repoPath()}/issues/${item.number}`, {
         method: "PATCH",
         body: { body: formatIncidentIssueBody(updated) },
       });
@@ -294,11 +299,14 @@ export async function createFixPullRequest({
   severity,
   unified_diff,
 }) {
-  const { owner, repo, baseBranch } = getRepoConfig();
+  const { baseBranch } = getRepoConfig();
+  if (!file_path || !patched_content) {
+    throw new Error("Missing file_path or patched_content for PR creation.");
+  }
 
   // 1. Get base branch head SHA
   const baseRef = await githubRequest(
-    `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(baseBranch)}`
+    `${repoPath()}/git/ref/heads/${encodeURIComponent(baseBranch)}`
   );
   const baseSha = baseRef?.object?.sha;
   if (!baseSha) {
@@ -316,7 +324,7 @@ export async function createFixPullRequest({
   let branchName = `fix/${safeIncidentId}-${safeFileName}`;
 
   try {
-    await githubRequest(`/repos/${owner}/${repo}/git/refs`, {
+    await githubRequest(`${repoPath()}/git/refs`, {
       method: "POST",
       body: {
         ref: `refs/heads/${branchName}`,
@@ -327,7 +335,7 @@ export async function createFixPullRequest({
     if (err.status === 422) {
       // Branch already exists; append short timestamp suffix
       branchName = `${branchName}-${Date.now().toString(36)}`;
-      await githubRequest(`/repos/${owner}/${repo}/git/refs`, {
+      await githubRequest(`${repoPath()}/git/refs`, {
         method: "POST",
         body: {
           ref: `refs/heads/${branchName}`,
@@ -344,7 +352,7 @@ export async function createFixPullRequest({
   const existingFile = await fetchRepoFile(file_path, branchName);
 
   // 4. Commit updated file
-  await githubRequest(`/repos/${owner}/${repo}/contents/${encodedPath}`, {
+  await githubRequest(`${repoPath()}/contents/${encodedPath}`, {
     method: "PUT",
     body: {
       message: title || `fix(${file_path}): resolve ${incident_id}`,
@@ -373,7 +381,7 @@ export async function createFixPullRequest({
     .filter((line) => line !== null)
     .join("\n");
 
-  const pr = await githubRequest(`/repos/${owner}/${repo}/pulls`, {
+  const pr = await githubRequest(`${repoPath()}/pulls`, {
     method: "POST",
     body: {
       title: title || `fix: ${file_path} (${incident_id})`,

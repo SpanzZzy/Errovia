@@ -39,7 +39,7 @@ export default async function handler(req, res) {
     const service =
       typeof body.service === "string" && body.service.trim()
         ? body.service.trim()
-        : "checkout-api";
+        : "demo-shop-victim";
     const error_message =
       typeof body.error_message === "string" ? body.error_message : "";
     const stack_trace =
@@ -76,8 +76,13 @@ export default async function handler(req, res) {
       }
     }
 
-    if (matchInMemory && !isGithubPersistenceEnabled()) {
-      const updated = upsertStubIncident(body);
+    if (matchInMemory && (!isGithubPersistenceEnabled() || existingList === null)) {
+      const updated = upsertStubIncident({
+        ...body,
+        service,
+        error_message,
+        stack_trace,
+      });
       return res.status(200).json(updated);
     }
 
@@ -138,7 +143,14 @@ export default async function handler(req, res) {
       error_message,
       stack_trace,
     });
-    return res.status(200).json({ ...saved, ...newIncident });
+    return res.status(200).json({
+      ...newIncident,
+      incident_id: saved.incident_id,
+      occurrence_count: saved.occurrence_count,
+      is_duplicate: saved.is_duplicate,
+      status: saved.status,
+      pr_url: saved.pr_url,
+    });
   } catch (err) {
     const status = err.statusCode || 500;
     return res.status(status).json({ error: err.message || "Internal server error" });

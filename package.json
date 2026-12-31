@@ -1,9 +1,9 @@
 {
-  "name": "on-call-copilot",
+  "name": "errovia",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": "26.x"
   }
 }
