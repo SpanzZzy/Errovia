@@ -540,6 +540,12 @@ function renderActiveDetail() {
   const alreadyDrafted = inc.status === "pr_drafted";
   dom.btnDraftPr.disabled = alreadyDrafted || state.isBusy;
   dom.btnDraftPr.textContent = alreadyDrafted ? "PR Already Drafted" : "Draft PR & Notify";
+  dom.chipDraftNotify.disabled = alreadyDrafted || state.isBusy;
+  dom.chipDraftNotify.title = alreadyDrafted
+    ? "A PR has already been drafted for this incident"
+    : "Draft a reviewable PR and notify the team";
+  dom.chipExplain.disabled = state.isBusy;
+  dom.chipDismiss.disabled = state.isBusy || inc.status === "dismissed";
 
   if (inc.pr_url) {
     dom.detailPrLink.href = inc.pr_url;
@@ -1160,6 +1166,38 @@ function isTypingTarget(target) {
   );
 }
 
+/* ---------- Stage-Proof Quick-Action Chips ---------- */
+
+async function handleQuickChip(action) {
+  const inc = getSelectedIncident();
+  if (!inc) {
+    showToast("Select or paste an incident first.", "warn");
+    return;
+  }
+  if (state.isBusy || state.isRecording) return;
+
+  const chipLabels = {
+    draft_pr_and_notify: "Quick chip: Draft PR & Notify",
+    read_diff: "Quick chip: Explain Fix",
+    dismiss: "Quick chip: Dismiss",
+  };
+
+  setIntentDisplay(chipLabels[action] || action, action.replaceAll("_", " "));
+  await executeIntentAction(action, "", inc);
+}
+
+function replayLastBriefing() {
+  if (!state.lastSpokenText) {
+    const inc = getSelectedIncident();
+    if (inc) state.lastSpokenText = inc.spoken_alert;
+  }
+  if (!state.lastSpokenText) {
+    showToast("No briefing available to replay yet.", "info", 2200);
+    return;
+  }
+  speakBriefing(state.lastSpokenText, { languageCode: state.lastSpokenLang });
+}
+
 /* ---------- Live Polling (GET /api/incidents) ---------- */
 
 async function pollIncidents({ manual = false } = {}) {
@@ -1410,17 +1448,13 @@ function bindCoreEvents() {
 
   dom.btnArmMode.addEventListener("click", toggleArmMode);
 
-  dom.btnReplayAudio.addEventListener("click", () => {
-    if (!state.lastSpokenText) {
-      const inc = getSelectedIncident();
-      if (inc) state.lastSpokenText = inc.spoken_alert;
-    }
-    if (state.lastSpokenText) {
-      speakBriefing(state.lastSpokenText, { languageCode: state.lastSpokenLang });
-    }
-  });
+  dom.btnReplayAudio.addEventListener("click", replayLastBriefing);
 
   dom.btnStopAudio.addEventListener("click", stopSpeaking);
+
+  dom.chipDraftNotify.addEventListener("click", () => handleQuickChip("draft_pr_and_notify"));
+  dom.chipExplain.addEventListener("click", () => handleQuickChip("read_diff"));
+  dom.chipDismiss.addEventListener("click", () => handleQuickChip("dismiss"));
 
   for (const btn of dom.langButtons) {
     btn.addEventListener("click", () => setLanguageHint(btn.dataset.lang));
@@ -1437,11 +1471,31 @@ function bindCoreEvents() {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.code === "Space" && !event.repeat && !isTypingTarget(event.target)) {
+    if (event.code === "Escape") {
+      clearToasts();
+      if (state.isRecording) stopRecording();
+      stopSpeaking();
+      return;
+    }
+
+    if (isTypingTarget(event.target)) return;
+
+    if (event.code === "Space" && !event.repeat) {
       event.preventDefault();
       state.spaceHeld = true;
       startRecording();
+      return;
     }
+
+    if ((event.key === "r" || event.key === "R") && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      replayLastBriefing();
+    }
+  });
+
+  window.addEventListener("unhandledrejection", (event) => {
+    const msg = event?.reason?.message || "Unexpected dashboard error.";
+    showToast(`Recoverable error: ${msg}`, "error", 4500);
   });
 
   document.addEventListener("keyup", (event) => {
@@ -1490,6 +1544,15 @@ function initDashboard() {
   setLanguageHint(state.languageHint);
   renderAll();
   setPipelineStage("trace_received", "done");
+
+  // Preload briefing copy from the active incident so Replay works right away.
+  const initialIncident = getSelectedIncident();
+  if (initialIncident) {
+    state.lastSpokenText = initialIncident.spoken_alert;
+    state.lastSpokenLang = state.languageHint;
+    dom.briefingText.textContent = initialIncident.spoken_alert;
+    dom.btnReplayAudio.disabled = false;
+  }
 
   // Sync with backend immediately, then keep polling for live /demo-store/ crashes.
   pollIncidents({ manual: false });
