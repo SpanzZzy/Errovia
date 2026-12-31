@@ -7,6 +7,8 @@
 const STORAGE_KEY = "oncall_copilot_state_v1";
 const POLL_INTERVAL_MS = 5000;
 const API_TIMEOUT_MS = 18000;
+const TTS_TIMEOUT_MS = 12000;
+const DEFAULT_TTS_VOICE = "Shivani"; // Gnani Timbre v3.0 locked voice
 const PIPELINE_STAGES = [
   "trace_received",
   "analysing_commit",
@@ -132,6 +134,9 @@ const state = {
   isRecording: false,
   isBusy: false,
   lastSpokenText: "",
+  lastSpokenLang: "en-IN",
+  currentAudioUrl: null,
+  audioCtx: null,
   seenIds: new Set(),
   pollTimerId: null,
   isPolling: false,
@@ -590,8 +595,234 @@ async function fetchJson(url, options = {}, timeoutMs = API_TIMEOUT_MS) {
   }
 }
 
-/* Hook upgraded in Arm On-Call Mode commit to auto-speak new crashes. */
-function onNewIncidentArrived(_incident) {}
+/* ---------- Audio Unlock, TTS Player & SpeechSynthesis Fallback ---------- */
+
+function setSpeakingUi(isSpeaking, providerLabel = null) {
+  dom.voiceOrb.classList.toggle("is-speaking", isSpeaking);
+  dom.btnStopAudio.hidden = !isSpeaking;
+  dom.btnReplayAudio.disabled = !state.lastSpokenText;
+
+  if (providerLabel) {
+    dom.ttsProviderBadge.textContent = providerLabel;
+  }
+  if (isSpeaking) {
+    setPipelineStage("speaking", "active");
+  }
+}
+
+function releaseCurrentAudioUrl() {
+  if (state.currentAudioUrl) {
+    URL.revokeObjectURL(state.currentAudioUrl);
+    state.currentAudioUrl = null;
+  }
+}
+
+function stopSpeaking() {
+  try {
+    dom.ttsAudio.pause();
+    dom.ttsAudio.currentTime = 0;
+  } catch {
+    // Ignore pause errors when no source is loaded.
+  }
+  releaseCurrentAudioUrl();
+
+  if ("speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore synthesis cancel errors.
+    }
+  }
+
+  setSpeakingUi(false, "Stopped");
+  setPipelineStage("speaking", "done");
+}
+
+function unlockBrowserAudio() {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass) {
+      if (!state.audioCtx) state.audioCtx = new AudioContextClass();
+      if (state.audioCtx.state === "suspended") {
+        state.audioCtx.resume().catch(() => {});
+      }
+      // Play a near-silent 60ms tone so browsers mark audio unlocked for auto-alerts.
+      const osc = state.audioCtx.createOscillator();
+      const gain = state.audioCtx.createGain();
+      gain.gain.value = 0.001;
+      osc.connect(gain);
+      gain.connect(state.audioCtx.destination);
+      osc.frequency.value = 520;
+      osc.start();
+      osc.stop(state.audioCtx.currentTime + 0.06);
+    }
+  } catch {
+    // Continue even if Web Audio API is unavailable.
+  }
+
+  // Also prime the <audio> element with a tiny silent WAV data URI.
+  try {
+    dom.ttsAudio.src =
+      "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+    const playPromise = dom.ttsAudio.play();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise.catch(() => {});
+    }
+  } catch {
+    // Safe ignore.
+  }
+}
+
+function toggleArmMode() {
+  state.isArmed = !state.isArmed;
+  dom.btnArmMode.classList.toggle("is-armed", state.isArmed);
+  dom.btnArmMode.setAttribute("aria-pressed", String(state.isArmed));
+  dom.armLabel.textContent = state.isArmed ? "On-Call Armed" : "Arm On-Call Mode";
+
+  if (state.isArmed) {
+    unlockBrowserAudio();
+    const inc = getSelectedIncident();
+    const msg = inc
+      ? `On-call mode armed. Latest alert: ${inc.spoken_alert}`
+      : "On-call mode armed. Listening for incoming crashes.";
+    dom.briefingText.textContent = msg;
+    showToast("On-Call Mode armed — audio autoplay unlocked.", "success", 3200);
+    speakBriefing(msg, { languageCode: state.languageHint, allowAutoFallback: true });
+  } else {
+    stopSpeaking();
+    dom.ttsProviderBadge.textContent = "Disarmed";
+    showToast("On-Call Mode disarmed.", "info", 2200);
+  }
+}
+
+function base64ToBlob(base64, mimeType) {
+  const cleaned = String(base64 || "").replace(/^data:[^;]+;base64,/, "").trim();
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType || "audio/wav" });
+}
+
+function speakWithBrowserFallback(text, languageCode = "en-IN") {
+  return new Promise((resolve) => {
+    if (!("speechSynthesis" in window)) {
+      setSpeakingUi(false, "Text only");
+      setPipelineStage("speaking", "done");
+      resolve(false);
+      return;
+    }
+
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = languageCode === "hi-IN" ? "hi-IN" : "en-IN";
+      utterance.rate = 1.03;
+
+      utterance.onstart = () => setSpeakingUi(true, "Browser TTS");
+      utterance.onend = () => {
+        setSpeakingUi(false, "Browser TTS");
+        setPipelineStage("speaking", "done");
+        resolve(true);
+      };
+      utterance.onerror = () => {
+        setSpeakingUi(false, "Text only");
+        setPipelineStage("speaking", "done");
+        resolve(false);
+      };
+
+      setSpeakingUi(true, "Browser TTS");
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      setSpeakingUi(false, "Text only");
+      setPipelineStage("speaking", "done");
+      resolve(false);
+    }
+  });
+}
+
+async function speakBriefing(text, { languageCode = state.languageHint } = {}) {
+  const cleanText = String(text || "").trim();
+  if (!cleanText) return false;
+
+  stopSpeaking();
+  state.lastSpokenText = cleanText;
+  state.lastSpokenLang = languageCode;
+  dom.briefingText.textContent = cleanText;
+  dom.btnReplayAudio.disabled = false;
+  setSpeakingUi(true, "Synthesizing…");
+
+  try {
+    const data = await fetchJson(
+      "/api/voice-tts",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          text: cleanText,
+          language_code: languageCode,
+          voice_id: DEFAULT_TTS_VOICE,
+        }),
+      },
+      TTS_TIMEOUT_MS
+    );
+
+    if (!data.audio_base64) {
+      throw new Error("TTS response missing audio_base64.");
+    }
+
+    const blob = base64ToBlob(data.audio_base64, data.mime_type || "audio/wav");
+    releaseCurrentAudioUrl();
+    state.currentAudioUrl = URL.createObjectURL(blob);
+    dom.ttsAudio.src = state.currentAudioUrl;
+
+    const provider = data.provider_used || "gnani-timbre";
+    setSpeakingUi(true, provider);
+
+    await new Promise((resolve, reject) => {
+      dom.ttsAudio.onended = () => {
+        releaseCurrentAudioUrl();
+        setSpeakingUi(false, provider);
+        setPipelineStage("speaking", "done");
+        resolve();
+      };
+      dom.ttsAudio.onerror = () => {
+        releaseCurrentAudioUrl();
+        reject(new Error("Audio playback failed."));
+      };
+      const playPromise = dom.ttsAudio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(reject);
+      }
+    });
+
+    return true;
+  } catch (err) {
+    // Graceful stage-proof fallback if /api/voice-tts is offline, slow, or blocked.
+    if (err.name !== "NotAllowedError") {
+      showToast("Voice API unavailable — using browser speech fallback.", "warn", 3200);
+    } else {
+      showToast("Autoplay blocked — click Arm On-Call Mode or Replay.", "warn", 4000);
+    }
+    return speakWithBrowserFallback(cleanText, languageCode);
+  }
+}
+
+/* Auto-brief newly arriving crashes whenever On-Call Mode is armed. */
+function onNewIncidentArrived(incident) {
+  if (!incident) return;
+  const alertText =
+    incident.spoken_alert ||
+    `Crash in ${incident.service} at ${incident.file_path} line ${incident.line_number}.`;
+  state.lastSpokenText = alertText;
+  state.lastSpokenLang = state.languageHint;
+  dom.briefingText.textContent = alertText;
+  dom.btnReplayAudio.disabled = false;
+
+  if (state.isArmed) {
+    speakBriefing(alertText, { languageCode: state.languageHint });
+  }
+}
 
 /* ---------- Live Polling (GET /api/incidents) ---------- */
 
@@ -840,6 +1071,20 @@ function bindCoreEvents() {
   dom.btnDraftPr.addEventListener("click", () => {
     draftPrForSelected({ action: "draft_pr", notifyTeam: true });
   });
+
+  dom.btnArmMode.addEventListener("click", toggleArmMode);
+
+  dom.btnReplayAudio.addEventListener("click", () => {
+    if (!state.lastSpokenText) {
+      const inc = getSelectedIncident();
+      if (inc) state.lastSpokenText = inc.spoken_alert;
+    }
+    if (state.lastSpokenText) {
+      speakBriefing(state.lastSpokenText, { languageCode: state.lastSpokenLang });
+    }
+  });
+
+  dom.btnStopAudio.addEventListener("click", stopSpeaking);
 
   dom.btnCopyDiff.addEventListener("click", async () => {
     const inc = getSelectedIncident();
