@@ -4,9 +4,9 @@
  * Uses ES Modules + Node 20+ built-in fetch/Buffer/FormData ONLY.
  * No external npm packages. Server-side secrets stay strictly in process.env.
  *
- * Sprint 1: Exports Gnani config locks, payload guards, keyterms loader,
- * silent WAV stub generator, and deterministic intent fallback.
- * Sprints 2–3 will wire live Prisma v3.0 STT, Timbre v3.0 TTS, and Evon v3.5 Intent.
+ * Sprint 2: Live Gnani Prisma v3.0 STT helper (FormData + Blob, keyterms ON/OFF,
+ * transliterate output style, AbortController timeout).
+ * Sprint 3 will wire live Timbre v3.0 TTS and Evon v3.5 Intent.
  */
 
 import { readFile } from "node:fs/promises";
@@ -18,12 +18,30 @@ export const GNANI_CONFIG = {
   authHeader: "X-API-Key-ID",
   sttPath: "/stt/v3",
   sttModel: "prisma-v3.0",
+  sttOutputStyle: "transliterate",
+  sttTimeoutMs: 12000,
   intentPath: "/v1/chat/completions",
   intentModel: "evon-v3.5",
   ttsPath: "/api/v1/tts/inference",
   ttsModel: "timbre-v3.0",
   // Always use a timbre-v3.0 voice ID — never mix v2.5 voices with v3.0.
   defaultVoiceId: "Shivani"
+};
+
+export const MAX_KEYTERMS = 200;
+
+const MIME_TO_EXT = {
+  "audio/webm": "webm",
+  "audio/mp4": "mp4",
+  "audio/x-m4a": "m4a",
+  "audio/m4a": "m4a",
+  "audio/aac": "aac",
+  "audio/wav": "wav",
+  "audio/wave": "wav",
+  "audio/x-wav": "wav",
+  "audio/ogg": "ogg",
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3"
 };
 
 // Stay safely under Vercel Hobby's 4.5 MB request payload limit.
@@ -217,6 +235,154 @@ export function classifyIntentFallback(rawTranscript = "", filePath = "the affec
     spoken_reply: "Sorry, I did not catch that. Say draft PR, notify team, read diff, or dismiss.",
     confidence: 0.35
   };
+}
+
+/**
+ * Strips codec parameters (e.g. "audio/webm;codecs=opus" -> "audio/webm")
+ * and returns a clean MIME type plus matching filename extension.
+ */
+export function normalizeAudioMime(rawMimeType = "audio/webm") {
+  const cleanMime = String(rawMimeType || "audio/webm")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  const safeMime = MIME_TO_EXT[cleanMime] ? cleanMime : "audio/webm";
+  return {
+    mimeType: safeMime,
+    extension: MIME_TO_EXT[safeMime]
+  };
+}
+
+/**
+ * Resolves STT keyterms cleanly so you can easily compare keyterms ON vs OFF:
+ * - keyterms: false or []  -> [] (disabled)
+ * - keyterms: ["a", "b"]   -> sanitized array (max 200)
+ * - keyterms: "a, b"       -> split & sanitized array (max 200)
+ * - keyterms: undefined    -> default list from public/demo-data/keyterms.json
+ */
+export async function resolveKeyterms(requestedKeyterms) {
+  if (requestedKeyterms === false) return [];
+  if (Array.isArray(requestedKeyterms)) {
+    return requestedKeyterms
+      .map((term) => String(term).trim())
+      .filter(Boolean)
+      .slice(0, MAX_KEYTERMS);
+  }
+  if (typeof requestedKeyterms === "string") {
+    return requestedKeyterms
+      .split(",")
+      .map((term) => term.trim())
+      .filter(Boolean)
+      .slice(0, MAX_KEYTERMS);
+  }
+  const defaults = await loadDefaultKeyterms();
+  return defaults.slice(0, MAX_KEYTERMS);
+}
+
+/**
+ * Maps browser language hints to Gnani Prisma v3.0 language_code values.
+ */
+export function mapSttLanguageCode(languageHint = "indic-auto") {
+  const raw = String(languageHint || "").trim();
+  if (!raw || raw === "auto" || raw === "unknown") return "indic-auto";
+  return raw;
+}
+
+/**
+ * Calls live Gnani Prisma v3.0 REST STT (POST https://api.vachana.ai/stt/v3)
+ * using Node 20+ built-in FormData + Blob + fetch.
+ */
+export async function transcribeWithGnaniStt({
+  audioBuffer,
+  mimeType = "audio/webm",
+  languageHint = "indic-auto",
+  keyterms = [],
+  outputStyle = GNANI_CONFIG.sttOutputStyle,
+  apiKey = process.env.GNANI_API_KEY
+}) {
+  if (!apiKey) {
+    console.warn("[voice-stt] GNANI_API_KEY is not set; returning Sprint 2 stub response.");
+    return {
+      transcript: "Yes, draft a PR and notify the team.",
+      detected_language: mapSttLanguageCode(languageHint),
+      provider_used: "stub-no-key"
+    };
+  }
+
+  const { mimeType: cleanMime, extension } = normalizeAudioMime(mimeType);
+  const languageCode = mapSttLanguageCode(languageHint);
+
+  const form = new FormData();
+  const audioBlob = new Blob([audioBuffer], { type: cleanMime });
+  form.append("audio_file", audioBlob, `recording.${extension}`);
+  // Always pin prisma-v3.0 explicitly (omitting falls back to prisma-v2.5).
+  form.append("model", GNANI_CONFIG.sttModel);
+  form.append("language_code", languageCode);
+  form.append("output_style", outputStyle || GNANI_CONFIG.sttOutputStyle);
+
+  if (Array.isArray(keyterms) && keyterms.length > 0) {
+    form.append("keyterms", keyterms.slice(0, MAX_KEYTERMS).join(","));
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GNANI_CONFIG.sttTimeoutMs);
+
+  try {
+    const response = await fetch(`${GNANI_CONFIG.baseUrl}${GNANI_CONFIG.sttPath}`, {
+      method: "POST",
+      headers: {
+        [GNANI_CONFIG.authHeader]: apiKey
+      },
+      body: form,
+      signal: controller.signal
+    });
+
+    const rawBody = await response.text();
+    let data = {};
+    try {
+      data = rawBody ? JSON.parse(rawBody) : {};
+    } catch {
+      data = { raw: rawBody };
+    }
+
+    if (!response.ok) {
+      const err = new Error(
+        data.error?.message ||
+          data.message ||
+          data.detail ||
+          `Gnani STT failed with HTTP ${response.status}`
+      );
+      err.status = response.status === 403 ? 403 : 502;
+      err.upstreamStatus = response.status;
+      err.upstreamBody = typeof data.raw === "string" ? data.raw.slice(0, 240) : data;
+      throw err;
+    }
+
+    const transcript = String(
+      data.transcript ?? data.text ?? data.output ?? data.data?.transcript ?? ""
+    ).trim();
+
+    const detectedLanguage = String(
+      data.detected_language ?? data.language_code ?? data.language ?? languageCode
+    ).trim();
+
+    return {
+      transcript,
+      detected_language: detectedLanguage || languageCode,
+      provider_used: "gnani-prisma-v3.0"
+    };
+  } catch (err) {
+    if (err.name === "AbortError") {
+      const timeoutErr = new Error(
+        `Gnani STT timed out after ${GNANI_CONFIG.sttTimeoutMs / 1000}s.`
+      );
+      timeoutErr.status = 504;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
