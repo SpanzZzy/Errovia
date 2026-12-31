@@ -1,51 +1,62 @@
 # Errovia
 
-**On-Call Co-Pilot** — a lightweight production bug triager and hands-free incident assistant built for small engineering teams and solo founders.
+**On-Call Co-Pilot + Demo-Dull-Bot Public Repo Reviewer** — a zero-build production bug triager, hands-free voice incident assistant, and public repository reviewer built for small engineering teams and solo founders.
 
 - **Live App:** [errovia.vercel.app](https://errovia.vercel.app/)
-- **Target Victim Repo (includes DropMart Demo Shop):** [demo-dal-bot/demo-shop-victim](https://github.com/demo-dal-bot/demo-shop-victim) (reset tag: `v1-broken-demo`)
+- **Target Victim Repo (Separate):** [demo-dal-bot/demo-shop-victim](https://github.com/demo-dal-bot/demo-shop-victim) (hosts the standalone Hop-inspired **DropMart Demo Shop** under `shop/`, `vercel.json`, `shop/issues.html`, `demo-store/`, `demo-data/`, planted bugs `src/payment.js:42` & `src/orders.js:27`, and **12 open GitHub Issues** `#1`, `#2`, `#4`–`#13`).
 
 ## What It Does
 
-1. **Detect:** Captures production crashes via webhook (`POST /api/webhook-crash`) or manual stack-trace paste.
-2. **Review Repos (Demo-Dull-Bot):** Scans public GitHub repos, groups findings into max 3 issues, monitors PRs, and provides owner-controlled approval/merge flows.
-3. **Speak & Route:** Uses **Gnani AI** voice APIs to transcribe Push-to-Talk commands in English or Hinglish (**Prisma v3.0**), classify intent (**Evon v3.5** with `"reasoning_effort": "none"`), and speak concise summaries aloud (**Timbre v3.0**).
-4. **Alerts:** Links Telegram (1-click deep link `t.me/<bot>?start=...`) or Discord webhook URLs via `/api/alerts`.
+1. **Incidents (On-Call Co-Pilot):** Captures production crashes via webhook (`POST /api/webhook-crash`) or manual stack-trace paste, groups duplicates in GitHub Issues, drafts reviewable PRs on `demo-shop-victim`, and notifies your team (`TEAM_WEBHOOK_URL`).
+2. **Repo Reviewer (Demo-Dull-Bot):** Unified tab inside **App** (`public/index.html`) — paste any public GitHub repo URL (or tap the right-side **Demo** button), type or speak what to check, get **max 3 grouped issues** (read-only suggestions on external public repos; sequential 1-by-1 approved publishing on authorized repos), detect open PRs, review diffs, and owner-controlled **Approve & Merge / Request Changes / Reject**.
+3. **Hands-Free Voice (Gnani AI):**
+   - **STT (`POST /api/voice-stt`):** Live **Prisma v3.0** using zero-dependency **16 kHz mono 16-bit PCM `audio/wav`** recording (`public/wav-recorder.js`), which fixes Brave/Chrome `audio/webm` incompatibility (supported formats: `mp3, aac, ogg, m4a, flac, wav`; `audio/webm` returns `415`). Hybrid browser `SpeechRecognition` streams live captions when available.
+   - **Intent (`POST /api/voice-intent`):** Live **Evon v3.5** (`"reasoning_effort": "none"`) with English + Hinglish normalization and deterministic fallback.
+   - **TTS (`POST /api/voice-tts`):** Live **Timbre v3.0** (voice `"Shivani"`, `<=250` chars, silent WAV fallback).
+4. **Alerts & Sync PIN:**
+   - **Connect Alerts (`api/alerts.js`):** 1-click **Telegram** deep-link (`@erroviabot`, `t.me/erroviabot?start=<token>` + webhook/`getUpdates` verify + `test_telegram`) and SSRF-guarded **Discord webhook URL** alerts.
+   - **Sync PIN (`api/session.js`):** Cookie-backed 6-character cross-device session PIN (no login wall), with optional Upstash Redis / Vercel KV persistence (`api/_lib/kv.js`).
 
 ## Architecture & API Contracts
 
-Zero-build plain HTML/CSS/JS frontend (`public/`) backed by ES-module Vercel Serverless Functions (`api/`).
+Zero-build plain HTML/CSS/JS SPA (`public/`) backed by ES-module Vercel Serverless Functions (`api/`, Node **`26.x`**).
 
-| Endpoint | Purpose | Request | Response (`200`) |
-| --- | --- | --- | --- |
-| `POST /api/webhook-crash` | Ingest & triage crash | `{ service, error_message, stack_trace, commit_sha, source, timestamp }` | Triaged incident object |
-| `GET /api/incidents` | List incidents | — | `{ incidents: [...], storage_mode }` |
-| `POST /api/draft-pr` | Draft PR &/or notify team | `{ incident_id, action, file_path, patched_content, title, root_cause, severity, unified_diff, notify_team }` | `{ incident_id, status, pr_url, pr_number, branch_name, team_notified, notify_channel }` |
-| `POST /api/voice-stt` | Speech-to-text (Prisma v3.0) | `{ audio_base64, mime_type, language_hint, keyterms }` | `{ transcript, detected_language, provider_used }` |
-| `POST /api/voice-intent` | Intent router (Evon v3.5 + fallback) | `{ transcript, incident_id, file_path, root_cause, unified_diff }` | `{ normalized_transcript, action, spoken_reply, confidence }` |
-| `POST /api/voice-tts` | Text-to-speech (Timbre v3.0 + stub fallback) | `{ text, language_code, voice_id }` | `{ audio_base64, mime_type, provider_used }` |
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/webhook-crash` | Ingest, dedupe, and triage crash stack trace |
+| `GET /api/incidents` | List incidents (`github_issues` store or stub fallback) |
+| `POST /api/draft-pr` | Draft reviewable GitHub PR and/or notify team (`TEAM_WEBHOOK_URL`) |
+| `POST /api/repo-analyze` | Scan public repo and return max 3 grouped issues |
+| `POST /api/repo-issues` | Sequential approval-gated issue publish (`approved: true`) or pre-filled read-only URL |
+| `GET` / `POST /api/repo-prs` | List open PRs, run diff review, owner-approved `merge` / `request_changes` / `reject` |
+| `GET` / `POST /api/alerts` | Telegram `@erroviabot` deep-link, verify, `test_telegram`, Discord webhook test & dispatch |
+| `GET` / `POST` / `DELETE /api/session` | Cookie-backed 6-char Sync PIN CRUD (optional Upstash/Vercel KV) |
+| `POST /api/voice-stt` | Speech-to-text (Gnani Prisma v3.0, `audio/wav`, `503` if key missing) |
+| `POST /api/voice-intent` | Intent router (Gnani Evon v3.5 + EN/Hinglish fallback) |
+| `POST /api/voice-tts` | Text-to-speech (Gnani Timbre v3.0, silent WAV fallback) |
 
 ## Environment Variables (Vercel)
 
-Set these server-side only (never expose in `public/`):
+Copy `.env.example` — keep all secrets server-side only (never in `public/*`):
 
-- `GNANI_API_KEY` — Gnani AI (`api.vachana.ai`) API key for Prisma v3.0 STT, Evon v3.5 Intent, and Timbre v3.0 TTS
-- `GITHUB_TOKEN` — Fine-grained PAT scoped only to `demo-shop-victim` (`Contents`, `Issues`, `Pull requests`: Read & write)
-- `DEMO_REPO_OWNER` — e.g. `demo-dal-bot`
-- `DEMO_REPO_NAME` — `demo-shop-victim`
-- `DEMO_BASE_BRANCH` — `main`
-- Optional notifications: `DISCORD_WEBHOOK_URL` / `SLACK_WEBHOOK_URL` / `TELEGRAM_BOT_TOKEN` + `TELEGRAM_BOT_USERNAME` (`erroviabot`) + `TELEGRAM_CHAT_ID`
+- **Voice:** `GNANI_API_KEY`
+- **Triage (optional):** `GEMINI_API_KEY`
+- **GitHub:** `GITHUB_TOKEN`, `DEMO_REPO_OWNER`, `DEMO_REPO_NAME` (`demo-shop-victim`), `DEMO_BASE_BRANCH` (`main`), `PERSIST_INCIDENTS_IN_GITHUB` (`true`)
+- **Team & Telegram Alerts:** `TEAM_WEBHOOK_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` (`erroviabot`), `TELEGRAM_CHAT_ID`
+- **Optional KV (Sync PIN durability):** `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (or `KV_REST_API_URL` + `KV_REST_API_TOKEN`)
 
-## Local Check
+## Team Ownership (2-Person Split)
 
-Requires Node 20+:
+- **Person A (`frontend.ui` / `SpanzZzy`):** `public/*`, `AGENTS.md`, `README.md`, `demo-dal-bot/demo-shop-victim`, PR merges & release prep.
+- **Person B (`backend.api` / `shubh4253`):** All `api/*.js`, `api/_lib/*.js`, `package.json`, `vercel.json`, `.gitignore`, `.env.example`.
+- **Person C (`voice-engine` / `tpragati515-oss`):** Completed Sprint 0–2 voice engine foundation (paused after quota limit).
+
+> **Note:** Do **not** run `git reset --hard v1-broken-demo` on `demo-shop-victim` without backing up `shop/`, as `v1-broken-demo` predates DropMart.
+
+## Local Syntax Check
+
+Requires Node 20+ (Vercel pinned to `26.x`):
 
 ```bash
-node --check api/voice-stt.js api/voice-intent.js api/voice-tts.js api/_lib/voice.js
+node --check public/main.js public/review.js public/wav-recorder.js
 ```
-
-## Team Ownership & Branches
-
-- **Person A** (`frontend.ui`): `public/index.html`, `public/styles.css`, `public/main.js`, `public/assets/`
-- **Person B** (`backend.api`): `api/webhook-crash.js`, `api/incidents.js`, `api/draft-pr.js`, `api/_lib/{triager,github,notify}.js`, config files
-- **Person C** (`voice-engine`): `api/voice-{stt,tts,intent}.js`, `api/_lib/voice.js`, docs *(demo shop & sample data live in `demo-dal-bot/demo-shop-victim`)*
