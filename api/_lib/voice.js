@@ -96,19 +96,39 @@ export function guardPostRequest(req, res) {
 }
 
 /**
- * Safely parses JSON request body whether Vercel pre-parsed it or not.
+ * Safely parses JSON request body whether Vercel pre-parsed it or not,
+ * enforcing the 4 MB Vercel Hobby payload safety limit before parsing.
  */
 export async function readJsonBody(req) {
   if (req.body && typeof req.body === "object") {
+    const size = Buffer.byteLength(JSON.stringify(req.body), "utf8");
+    if (size > MAX_AUDIO_BYTES) {
+      const err = new Error("Request body exceeds the 4 MB Vercel limit.");
+      err.statusCode = 413;
+      throw err;
+    }
     return req.body;
   }
   if (typeof req.body === "string") {
+    if (Buffer.byteLength(req.body, "utf8") > MAX_AUDIO_BYTES) {
+      const err = new Error("Request body exceeds the 4 MB Vercel limit.");
+      err.statusCode = 413;
+      throw err;
+    }
     return req.body.trim() ? JSON.parse(req.body) : {};
   }
 
   const chunks = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > MAX_AUDIO_BYTES) {
+      const err = new Error("Request body exceeds the 4 MB Vercel limit.");
+      err.statusCode = 413;
+      throw err;
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString("utf-8").trim();
   return raw ? JSON.parse(raw) : {};
@@ -157,16 +177,20 @@ export function classifyIntentFallback(rawTranscript = "", filePath = "the affec
   const normalized = normalizeTranscript(rawTranscript);
   const text = normalized.toLowerCase();
 
-  const wantsPr =
-    /\b(pr|pull request|draft|patch|fix|merge|banao|kar do|kardo)\b/.test(text);
+  const wantsExplicitPr =
+    /\b(pr|pull request|draft|patch|merge|banao)\b/.test(text);
   const wantsNotify =
     /\b(notify|alert|ping|slack|discord|team|bhej|bhejo|inform|message)\b/.test(text);
   const wantsDiff =
-    /\b(diff|read|show|explain|code|line|change|kya badla|dikhao|padho)\b/.test(text);
+    /\b(diff|read|show|explain|describe|code|line|change|kya badla|samjhao|dikhao|padho)\b/.test(text);
   const wantsDismiss =
-    /\b(dismiss|ignore|cancel|close|skip|rehne do|chhodo|band karo)\b/.test(text);
+    /\b(dismiss|ignore|cancel|close|skip|rehne do|chhodo|band kar(?:o| do)?)\b/.test(text);
+  const wantsGenericFix = /\bfix\b/.test(text) && !wantsDiff && !wantsDismiss;
+  const wantsGenericDo = /\b(kar do|kardo)\b/.test(text);
+  const wantsPr = wantsExplicitPr || wantsGenericFix || (wantsGenericDo && !wantsDismiss && !wantsDiff);
 
-  if (wantsDismiss && !wantsPr && !wantsNotify) {
+  // Check explicit dismiss before generic Hinglish action verbs ("kar do").
+  if (wantsDismiss && !wantsExplicitPr && !wantsNotify) {
     return {
       normalized_transcript: normalized,
       action: "dismiss",
@@ -181,6 +205,15 @@ export function classifyIntentFallback(rawTranscript = "", filePath = "the affec
       action: "draft_pr_and_notify",
       spoken_reply: `Opening a draft PR for ${filePath} and alerting the team now.`,
       confidence: 0.92
+    };
+  }
+
+  if (wantsDiff && !wantsExplicitPr && !wantsNotify) {
+    return {
+      normalized_transcript: normalized,
+      action: "read_diff",
+      spoken_reply: `Reading the proposed unified diff for ${filePath}.`,
+      confidence: 0.88
     };
   }
 
@@ -199,15 +232,6 @@ export function classifyIntentFallback(rawTranscript = "", filePath = "the affec
       action: "notify_team",
       spoken_reply: "Sending an incident alert to your team channel now.",
       confidence: 0.86
-    };
-  }
-
-  if (wantsDiff) {
-    return {
-      normalized_transcript: normalized,
-      action: "read_diff",
-      spoken_reply: `Reading the proposed unified diff for ${filePath}.`,
-      confidence: 0.85
     };
   }
 
