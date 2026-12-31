@@ -60,3 +60,12 @@ Requires Node 20+ (Vercel pinned to `26.x`):
 ```bash
 node --check public/main.js public/review.js public/wav-recorder.js
 ```
+
+## Sprint 4 QA Checklist
+
+- [x] `README.md` aligned with `TEAM_WEBHOOK_URL`, Node `26.x`, 16 kHz PCM `audio/wav`, `@erroviabot`, Sync PIN, and 2-person split
+- [x] Telegram **Send Test Alert** (`test_telegram`) button & `aria-live` feedback wired in `Connect Alerts`
+- [x] Quiet-mic RMS detection in `public/wav-recorder.js` + friendly `429` / `415` / `503` / timeout messages
+- [x] Narrow-phone (`360–440px`) tap targets (`>=40px`), toast safe-area insets, and dark-mode Reviewer contrast
+- [x] Live read-only / guard backend matrix (`12/12` passed on `https://errovia.vercel.app`)
+- [ ] Pre-demo manual pass: hard-refresh on Brave + Chrome/Safari + mobile hotspot, confirm one-time 8-step tour & Delete buttons
