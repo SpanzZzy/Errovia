@@ -3,6 +3,8 @@
    Plain ES module, zero build step, relative /api/* routes only.
    ========================================================================== */
 
+import { initReviewer } from "./review.js";
+
 const STORAGE_KEY = "oncall_copilot_state_v1";
 const THEME_KEY = "errovia_theme_v3";
 const TIP_KEY = "errovia_hide_tip_v1";
@@ -161,6 +163,8 @@ const state = {
   spaceHeld: false,
   seenIds: new Set(),
   serverIds: new Set(),
+  deletedIds: new Set(),
+  syncPin: "",
   lastSyncedAt: null,
   pollTimerId: null,
   syncClockTimerId: null,
@@ -240,6 +244,20 @@ const dom = {
   chipExplain: document.getElementById("chip-explain"),
   btnNotifyOnly: document.getElementById("btn-notify-only"),
   chipDismiss: document.getElementById("chip-dismiss"),
+  chipDelete: document.getElementById("chip-delete"),
+
+  btnPinToggle: document.getElementById("btn-pin-toggle"),
+  btnPinClose: document.getElementById("btn-pin-close"),
+  pinPanel: document.getElementById("pin-panel"),
+  pinBadge: document.getElementById("pin-badge"),
+  pinDisplay: document.getElementById("pin-display"),
+  pinSyncStatus: document.getElementById("pin-sync-status"),
+  btnPinCopy: document.getElementById("btn-pin-copy"),
+  btnPinSave: document.getElementById("btn-pin-save"),
+  btnPinRegen: document.getElementById("btn-pin-regen"),
+  pinInput: document.getElementById("pin-input"),
+  btnPinLoad: document.getElementById("btn-pin-load"),
+  pinMsg: document.getElementById("pin-msg"),
 
   diffFilename: document.getElementById("diff-filename"),
   diffViewer: document.getElementById("diff-viewer"),
@@ -252,6 +270,12 @@ const dom = {
   btnKeytermsToggle: document.getElementById("btn-keyterms-toggle"),
 
   btnHeroOpen: document.getElementById("btn-hero-open"),
+  btnNavDemo: document.getElementById("btn-nav-demo"),
+  btnGuideReviewer: document.getElementById("btn-guide-reviewer"),
+  wsTabIncidents: document.getElementById("ws-tab-incidents"),
+  wsTabReviewer: document.getElementById("ws-tab-reviewer"),
+  wsPaneIncidents: document.getElementById("ws-pane-incidents"),
+  wsPaneReviewer: document.getElementById("ws-pane-reviewer"),
   btnStartTour: document.getElementById("btn-start-tour"),
   btnGuideTour: document.getElementById("btn-guide-tour"),
   tourOverlay: document.getElementById("tour-overlay"),
@@ -483,6 +507,34 @@ function upsertIncidentLocal(incoming, { fromServer = false } = {}) {
 
 /* ---------- Navigation ---------- */
 
+let workspaceMode = "incidents";
+let reviewerController = null;
+
+function setWorkspaceMode(mode) {
+  const safe = mode === "reviewer" ? "reviewer" : "incidents";
+  workspaceMode = safe;
+  const isRev = safe === "reviewer";
+  if (dom.wsTabIncidents && dom.wsTabReviewer) {
+    dom.wsTabIncidents.classList.toggle("is-active", !isRev);
+    dom.wsTabIncidents.setAttribute("aria-selected", String(!isRev));
+    dom.wsTabReviewer.classList.toggle("is-active", isRev);
+    dom.wsTabReviewer.setAttribute("aria-selected", String(isRev));
+  }
+  if (dom.wsPaneIncidents && dom.wsPaneReviewer) {
+    dom.wsPaneIncidents.hidden = isRev;
+    dom.wsPaneReviewer.hidden = !isRev;
+    const activePane = isRev ? dom.wsPaneReviewer : dom.wsPaneIncidents;
+    // Re-trigger smooth CSS fadeSlide transition on every tab switch.
+    activePane.style.animation = "none";
+    void activePane.offsetWidth;
+    activePane.style.animation = "";
+  }
+  if (state.page === "workspace") {
+    const hash = isRev ? "#reviewer" : "#workspace";
+    if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
+  }
+}
+
 function setPage(page) {
   const safe = dom.pages[page] ? page : "home";
   state.page = safe;
@@ -515,6 +567,7 @@ function saveState() {
       JSON.stringify({
         incidents: state.incidents,
         selectedId: state.selectedId,
+        deletedIds: Array.from(state.deletedIds),
         languageHint: state.languageHint,
         useKeyterms: state.useKeyterms,
       })
@@ -530,6 +583,9 @@ function loadState() {
     if (!Array.isArray(parsed.incidents)) return false;
     state.incidents = parsed.incidents.map(normalizeIncident).filter(Boolean);
     state.selectedId = typeof parsed.selectedId === "string" ? parsed.selectedId : null;
+    if (Array.isArray(parsed.deletedIds)) {
+      state.deletedIds = new Set(parsed.deletedIds.map(String));
+    }
     if (parsed.languageHint === "hi-IN" || parsed.languageHint === "en-IN") state.languageHint = parsed.languageHint;
     if (typeof parsed.useKeyterms === "boolean") state.useKeyterms = parsed.useKeyterms;
     state.incidents.forEach((inc) => state.seenIds.add(inc.incident_id));
@@ -670,6 +726,7 @@ function renderDetail() {
   }
 
   dom.chipDismiss.disabled = state.isBusy || inc.status === "dismissed";
+  if (dom.chipDelete) dom.chipDelete.disabled = state.isBusy;
 
   const showMeta = Boolean(inc.team_notified || inc.branch_name || drafted || inc.status === "notified");
   dom.detailPrMeta.hidden = !showMeta;
@@ -741,7 +798,7 @@ async function pollIncidents({ manual = false } = {}) {
     const serverIds = new Set();
     for (const raw of data.incidents) {
       const inc = normalizeIncident(raw);
-      if (!inc) continue;
+      if (!inc || state.deletedIds.has(inc.incident_id)) continue;
       serverIds.add(inc.incident_id);
       if (!state.seenIds.has(inc.incident_id)) {
         state.seenIds.add(inc.incident_id);
@@ -1187,7 +1244,7 @@ const TOUR_STEPS = [
     page: "workspace",
     selector: ".summary-box",
     title: "2. Read what happened",
-    body: "Errovia translates the crash into plain English here — no need to read messy logs or raw stack traces.",
+    body: "Errovia translates the crash into plain English here — no need to dig through messy logs or raw stack traces.",
   },
   {
     page: "workspace",
@@ -1203,9 +1260,21 @@ const TOUR_STEPS = [
   },
   {
     page: "workspace",
+    selector: "#ws-tab-reviewer",
+    title: "5. Review any public repo",
+    body: "Switch right here to Repo Reviewer (Demo-Dull-Bot) to scan any public GitHub repo, get up to 3 grouped issues, review incoming PRs, and approve or reject merges.",
+  },
+  {
+    page: "workspace",
+    selector: "#btn-nav-demo",
+    title: "6. Fast Demo & Alerts",
+    body: "Tap Demo for an instant 1-click test without pasting links. Use Connect Alerts right beside the tabs to link Telegram (@erroviabot) or Discord webhooks.",
+  },
+  {
+    page: "workspace",
     selector: "#btn-toggle-paste",
-    title: "5. Test any error anytime",
-    body: "Click + Add Error to paste any crash message or load a harmless practice bug. You're all set!",
+    title: "7. Test any error anytime",
+    body: "Click + Add Error to paste any crash message or load a sample bug. You can replay this tour anytime with ? Tour!",
   },
 ];
 
@@ -1261,6 +1330,7 @@ function renderTourStep() {
   }
   if (step.page === "workspace") {
     dom.onboardingTip.hidden = true;
+    setWorkspaceMode("incidents");
     if (!dom.pasteDrawer.hidden) setPasteOpen(false);
   }
 
@@ -1309,10 +1379,28 @@ function bindEvents() {
     el.addEventListener("click", () => setPage(el.dataset.pageTarget));
   }
 
+  dom.wsTabIncidents?.addEventListener("click", () => setWorkspaceMode("incidents"));
+  dom.wsTabReviewer?.addEventListener("click", () => setWorkspaceMode("reviewer"));
+  dom.btnGuideReviewer?.addEventListener("click", () => {
+    setPage("workspace");
+    setWorkspaceMode("reviewer");
+  });
+  const openFastDemo = () => {
+    setPage("workspace");
+    setWorkspaceMode("reviewer");
+    reviewerController?.runDemo();
+  };
+  dom.btnNavDemo?.addEventListener("click", openFastDemo);
+  document.querySelectorAll("[data-open-demo]").forEach((btn) => {
+    btn.addEventListener("click", openFastDemo);
+  });
+
   dom.btnHeroOpen.addEventListener("click", () => {
     let seenTour = false;
     try { seenTour = localStorage.getItem(TOUR_KEY) === "1"; } catch {}
     if (!seenTour) {
+      // Strictly one-time trigger: mark seen immediately so future clicks open the app directly.
+      try { localStorage.setItem(TOUR_KEY, "1"); } catch {}
       startTour(0);
     } else {
       setPage("workspace");
@@ -1380,6 +1468,19 @@ function bindEvents() {
     renderAll();
     showToast("Ignored.", "info", 2000);
   });
+  dom.chipDelete?.addEventListener("click", () => {
+    const inc = getSelectedIncident();
+    if (!inc || state.isBusy) return;
+    if (!confirm(`Delete "${getFriendlyTitle(inc)}" from your view?`)) return;
+    state.deletedIds.add(inc.incident_id);
+    state.incidents = state.incidents.filter((i) => i.incident_id !== inc.incident_id);
+    state.selectedId = state.incidents[0]?.incident_id || null;
+    saveState();
+    setStorageBadge(state.storageMode);
+    renderAll();
+    showToast("Incident deleted.", "info", 2200);
+    pushSyncSession(true);
+  });
   dom.btnCopyDiff.addEventListener("click", async () => {
     const inc = getSelectedIncident();
     if (!inc?.unified_diff) return;
@@ -1427,7 +1528,7 @@ function bindEvents() {
       if (!dom.pasteDrawer.hidden) setPasteOpen(false);
       return;
     }
-    if (state.page === "workspace" && e.code === "Space" && !e.repeat && !isTyping(e.target)) {
+    if (state.page === "workspace" && workspaceMode === "incidents" && e.code === "Space" && !e.repeat && !isTyping(e.target)) {
       e.preventDefault();
       state.spaceHeld = true;
       startMic();
@@ -1448,6 +1549,133 @@ function bindEvents() {
   });
 }
 
+/* ---------- Cross-Device Sync PIN (Cookie-Backed, No Login) ---------- */
+
+const PIN_COOKIE = "errovia_pin";
+let syncTimerId = null;
+
+function readPinCookie() {
+  const match = document.cookie.match(/(?:^|;\s*)errovia_pin=([A-Z0-9]{6})/i);
+  return match ? match[1].toUpperCase() : "";
+}
+
+function writePinCookie(pin) {
+  document.cookie = `${PIN_COOKIE}=${pin}; Path=/; Max-Age=2592000; SameSite=Lax`;
+}
+
+function makeClientPin() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const arr = new Uint8Array(6);
+  if (window.crypto?.getRandomValues) window.crypto.getRandomValues(arr);
+  else for (let i = 0; i < 6; i += 1) arr[i] = Math.floor(Math.random() * 256);
+  return Array.from(arr, (b) => chars[b % chars.length]).join("");
+}
+
+function setActivePin(pin) {
+  state.syncPin = pin;
+  writePinCookie(pin);
+  if (dom.pinBadge) dom.pinBadge.textContent = pin;
+  if (dom.pinDisplay) dom.pinDisplay.textContent = pin;
+}
+
+async function pushSyncSession(quiet = false) {
+  if (!state.syncPin) return;
+  try {
+    const payload = {
+      deletedIncidentIds: Array.from(state.deletedIds),
+      reviewer: reviewerController?.exportState?.() || null,
+    };
+    const res = await fetch("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: state.syncPin, state: payload }),
+    });
+    if (!res.ok) throw new Error("Sync failed.");
+    if (dom.pinSyncStatus) dom.pinSyncStatus.textContent = "Synced ✓";
+    if (!quiet) showToast(`Synced under PIN ${state.syncPin}`, "success", 2200);
+  } catch {
+    if (dom.pinSyncStatus) dom.pinSyncStatus.textContent = "Saved locally";
+  }
+}
+
+function scheduleSyncSession() {
+  if (syncTimerId) window.clearTimeout(syncTimerId);
+  syncTimerId = window.setTimeout(() => pushSyncSession(true), 800);
+}
+
+async function loadSyncPin(rawPin) {
+  const pin = String(rawPin || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!/^[A-Z0-9]{6}$/.test(pin)) {
+    if (dom.pinMsg) dom.pinMsg.textContent = "Enter a valid 6-character PIN.";
+    return;
+  }
+  if (dom.pinMsg) dom.pinMsg.textContent = "Loading session…";
+  try {
+    const res = await fetch(`/api/session?pin=${encodeURIComponent(pin)}`);
+    const data = await res.json();
+    if (!res.ok || !data.found) {
+      if (dom.pinMsg) dom.pinMsg.textContent = data.error || "No session found for this PIN.";
+      return;
+    }
+    setActivePin(pin);
+    if (Array.isArray(data.state?.deletedIncidentIds)) {
+      state.deletedIds = new Set(data.state.deletedIncidentIds.map(String));
+      state.incidents = state.incidents.filter((i) => !state.deletedIds.has(i.incident_id));
+      state.selectedId = state.incidents[0]?.incident_id || null;
+      saveState();
+      renderAll();
+    }
+    if (data.state?.reviewer) {
+      reviewerController?.importState?.(data.state.reviewer);
+    }
+    if (dom.pinSyncStatus) dom.pinSyncStatus.textContent = "Loaded ✓";
+    if (dom.pinMsg) dom.pinMsg.textContent = `Loaded session from PIN ${pin}!`;
+    showToast(`Session restored (${pin})`, "success", 2400);
+  } catch {
+    if (dom.pinMsg) dom.pinMsg.textContent = "Could not reach sync server.";
+  }
+}
+
+function bindPinEvents() {
+  dom.btnPinToggle?.addEventListener("click", () => {
+    const open = dom.pinPanel.hidden;
+    dom.pinPanel.hidden = !open;
+    dom.btnPinToggle.setAttribute("aria-expanded", String(open));
+  });
+  dom.btnPinClose?.addEventListener("click", () => {
+    dom.pinPanel.hidden = true;
+    dom.btnPinToggle?.setAttribute("aria-expanded", "false");
+  });
+  dom.btnPinCopy?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(state.syncPin);
+      showToast(`PIN ${state.syncPin} copied!`, "success", 1800);
+    } catch {
+      showToast(`Your PIN: ${state.syncPin}`, "info", 2400);
+    }
+  });
+  dom.btnPinSave?.addEventListener("click", () => pushSyncSession(false));
+  dom.btnPinRegen?.addEventListener("click", async () => {
+    const oldPin = state.syncPin;
+    let nextPin = makeClientPin();
+    try {
+      const r = await fetch("/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "new_pin" }),
+      });
+      const d = await r.json();
+      if (d?.pin) nextPin = d.pin;
+    } catch {}
+    setActivePin(nextPin);
+    if (oldPin) fetch(`/api/session?pin=${encodeURIComponent(oldPin)}`, { method: "DELETE" }).catch(() => {});
+    await pushSyncSession(true);
+    if (dom.pinMsg) dom.pinMsg.textContent = `New PIN created: ${nextPin}`;
+    showToast(`New PIN: ${nextPin}`, "success", 2600);
+  });
+  dom.btnPinLoad?.addEventListener("click", () => loadSyncPin(dom.pinInput?.value || ""));
+}
+
 /* ---------- Init ---------- */
 
 function init() {
@@ -1459,6 +1687,9 @@ function init() {
     if (localStorage.getItem(TIP_KEY) === "1") dom.onboardingTip.hidden = true;
   } catch {}
   applyTheme(savedTheme);
+
+  const initialPin = readPinCookie() || makeClientPin();
+  setActivePin(initialPin);
 
   const restored = loadState();
   if (!restored) {
@@ -1474,6 +1705,7 @@ function init() {
   setLanguage(state.languageHint);
   setKeyterms(state.useKeyterms);
   bindEvents();
+  bindPinEvents();
   renderAll();
   startAsciiBackdrop();
 
@@ -1481,7 +1713,16 @@ function init() {
   if (inc) state.lastSpokenText = inc.spoken_alert;
 
   const hash = window.location.hash.replace(/^#/, "");
-  setPage(dom.pages[hash] ? hash : "home");
+  const params = new URLSearchParams(window.location.search);
+  reviewerController = initReviewer({ notify: showToast, onStateChange: scheduleSyncSession });
+  if (hash === "reviewer" || params.get("demo") === "1") {
+    setPage("workspace");
+    setWorkspaceMode("reviewer");
+    if (params.get("demo") === "1") reviewerController?.runDemo();
+  } else {
+    setPage(dom.pages[hash] ? hash : "home");
+    setWorkspaceMode("incidents");
+  }
 
   pollIncidents({ manual: false });
   state.pollTimerId = window.setInterval(() => pollIncidents({ manual: false }), POLL_INTERVAL_MS);

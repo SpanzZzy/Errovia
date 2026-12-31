@@ -26,6 +26,7 @@
     </nav>
 
     <div class="nav-right">
+      <button id="btn-nav-demo" class="chip-btn" type="button" title="Try a fast 1-click demo without pasting links">Demo</button>
       <button
         id="btn-theme-toggle"
         class="theme-btn"
@@ -115,6 +116,104 @@
         </div>
       </div>
 
+      <!-- Unified Mode Switcher: Incidents + Repo Reviewer in one place -->
+      <div class="ws-mode-bar rise rise-1">
+        <div class="ws-mode-tabs" role="tablist" aria-label="App workspace sections">
+          <button id="ws-tab-incidents" class="ws-mode-btn is-active" type="button" role="tab" aria-selected="true" aria-controls="ws-pane-incidents">
+            Incidents
+          </button>
+          <button id="ws-tab-reviewer" class="ws-mode-btn" type="button" role="tab" aria-selected="false" aria-controls="ws-pane-reviewer">
+            Repo Reviewer
+          </button>
+        </div>
+        <div class="ws-mode-actions">
+          <button id="btn-pin-toggle" class="chip-btn" type="button" aria-expanded="false" title="Sync your session across devices with a 6-character PIN">
+            PIN: <strong id="pin-badge">—</strong>
+          </button>
+          <button id="btn-alerts-toggle" class="chip-btn" type="button" aria-expanded="false">
+            Connect Alerts
+          </button>
+          <button id="btn-start-tour" class="chip-btn" type="button" title="Replay step-by-step walkthrough">
+            ? Tour
+          </button>
+        </div>
+      </div>
+
+      <!-- Shared Collapsible Sync PIN Panel (no login required, saved in cookie) -->
+      <section id="pin-panel" class="surface-card rv-alerts-card panel-reveal" hidden aria-label="Cross-device Sync PIN">
+        <div class="rv-head">
+          <div>
+            <h2>Sync PIN (No Account Needed)</h2>
+            <p class="rv-sub">Your session is saved in a cookie under this random PIN. Enter the same PIN on another device to continue where you left off.</p>
+          </div>
+          <button id="btn-pin-close" class="text-btn" type="button">Close</button>
+        </div>
+        <div class="rv-alerts-grid">
+          <div class="rv-subcard">
+            <div class="rv-item-head">
+              <strong>Your Active PIN</strong>
+              <span id="pin-sync-status" class="meta-pill">Saved locally</span>
+            </div>
+            <div class="row-actions">
+              <code id="pin-display" class="pin-code">------</code>
+              <button id="btn-pin-copy" class="btn-secondary sm" type="button">Copy</button>
+              <button id="btn-pin-save" class="btn-primary sm" type="button">Sync Now</button>
+              <button id="btn-pin-regen" class="chip-btn" type="button">Regenerate PIN</button>
+            </div>
+          </div>
+          <div class="rv-subcard">
+            <div class="rv-item-head">
+              <strong>Load From Another Device</strong>
+              <span class="meta-pill">6 chars</span>
+            </div>
+            <div class="rv-inline-row">
+              <input id="pin-input" class="field-input" type="text" maxlength="6" placeholder="e.g. 8K4M9Q" autocomplete="off" style="text-transform:uppercase;letter-spacing:0.14em;font-weight:700;" />
+              <button id="btn-pin-load" class="btn-secondary sm" type="button">Load PIN</button>
+            </div>
+            <p id="pin-msg" class="rv-sub"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Shared Collapsible Alerts Panel (Telegram @erroviabot + Discord webhook) -->
+      <section id="alerts-panel" class="surface-card rv-alerts-card panel-reveal" hidden aria-label="Connect Telegram or Discord alerts">
+        <div class="rv-head">
+          <div>
+            <h2>Connect Alerts</h2>
+            <p class="rv-sub">Get notified automatically when issues are published or contributors open a PR.</p>
+          </div>
+          <button id="btn-alerts-close" class="text-btn" type="button">Close</button>
+        </div>
+        <div class="rv-alerts-grid">
+          <div class="rv-subcard">
+            <div class="rv-item-head">
+              <strong>Telegram</strong>
+              <span id="tg-status" class="status-pill is-ready">Simplest · 1 click</span>
+            </div>
+            <p class="rv-sub">Open <strong>@erroviabot</strong> in Telegram, tap <strong>Start</strong>, and your chat is linked for this repo.</p>
+            <div class="row-actions">
+              <button id="btn-tg-link" class="btn-primary sm" type="button">Open Telegram Bot ↗</button>
+              <button id="btn-tg-verify" class="btn-secondary sm" type="button" hidden>Verify Linked</button>
+            </div>
+            <p id="tg-msg" class="rv-sub"></p>
+          </div>
+          <div class="rv-subcard">
+            <div class="rv-item-head">
+              <strong>Discord</strong>
+              <span id="dc-status" class="meta-pill">Webhook URL</span>
+            </div>
+            <p class="rv-sub">Paste a Discord channel webhook URL to receive instant embed alerts.</p>
+            <div class="rv-inline-row">
+              <input id="dc-webhook" class="field-input" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" />
+              <button id="btn-dc-save" class="btn-secondary sm" type="button">Save &amp; Test</button>
+            </div>
+            <p id="dc-msg" class="rv-sub"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANE A: Incidents (On-Call Co-Pilot) -->
+      <div id="ws-pane-incidents" class="ws-pane" role="tabpanel" aria-labelledby="ws-tab-incidents">
       <!-- Compact Control Bar -->
       <div class="ws-topbar rise rise-1">
         <div id="incident-feed" class="problem-pills" role="list" aria-label="Active problems"></div>
@@ -122,9 +221,6 @@
           <button id="btn-arm-mode" class="chip-btn sound-btn" type="button" aria-pressed="false" title="Turn spoken alerts on or off">
             <span class="sound-dot" aria-hidden="true"></span>
             <span id="arm-label">Sound Off</span>
-          </button>
-          <button id="btn-start-tour" class="chip-btn" type="button" title="Replay step-by-step walkthrough">
-            ? Tour
           </button>
           <button id="btn-toggle-paste" class="chip-btn" type="button" aria-expanded="false">
             + Add Error
@@ -172,8 +268,8 @@
         <div id="detail-empty" class="empty-box">
           <span class="big-num">00</span>
           <h2>Everything looks calm</h2>
-          <p>Click <strong>+ Add Error</strong> above or try a fake crash in the Practice Shop.</p>
-          <a href="/demo-store/" class="btn-secondary sm" target="_blank" rel="noopener noreferrer">Practice Shop ↗</a>
+          <p>Click <strong>+ Add Error</strong> above or try a quick 1-click demo run.</p>
+          <button class="btn-secondary sm" type="button" data-open-demo="1">Try Demo ↗</button>
         </div>
 
         <div id="detail-content" class="card-body" hidden>
@@ -256,6 +352,8 @@
             <button id="btn-notify-only" class="text-btn" type="button">Tell team only</button>
             <span aria-hidden="true">·</span>
             <button id="chip-dismiss" class="text-btn" type="button">Ignore</button>
+            <span aria-hidden="true">·</span>
+            <button id="chip-delete" class="text-btn text-danger" type="button">Delete</button>
             <span class="sync-end" id="last-synced-text">Syncing…</span>
           </div>
 
@@ -277,6 +375,90 @@
           </details>
         </div>
       </article>
+      </div>
+
+      <!-- PANE B: Repo Reviewer (Demo-Dull-Bot — Public Repos & PR Bridge) -->
+      <div id="ws-pane-reviewer" class="ws-pane" role="tabpanel" aria-labelledby="ws-tab-reviewer" hidden>
+        <div class="surface-card rv-card rise rise-1">
+          <div class="rv-head">
+            <div>
+              <span class="meta-pill">Public repos · Read-only by default</span>
+              <h2 class="rv-title">AI Repo Reviewer &amp; PR Bridge</h2>
+              <p class="rv-sub">Paste any public GitHub repo URL, describe what to check (text or voice), and get up to <strong>3 grouped issues</strong>. Nothing is published or merged without your approval.</p>
+            </div>
+            <button id="btn-rv-demo" class="btn-secondary sm" type="button">Run Demo →</button>
+          </div>
+
+          <form id="rv-analyze-form" class="rv-form" novalidate>
+            <div class="rv-inline-row">
+              <input
+                id="rv-repo-url"
+                class="field-input"
+                type="url"
+                value="https://github.com/demo-dal-bot/demo-shop-victim"
+                placeholder="https://github.com/owner/repo"
+                required
+              />
+              <button id="btn-rv-analyze" class="btn-primary sm" type="submit">Analyze Repo</button>
+            </div>
+            <div class="rv-inline-row">
+              <textarea
+                id="rv-repo-prompt"
+                class="field-input field-area"
+                rows="2"
+                placeholder="Optional: what should we check? (bugs, XSS, validation, checkout flow...)"
+              ></textarea>
+              <button id="btn-rv-voice" class="btn-secondary sm rv-voice-btn" type="button" aria-pressed="false">
+                <span id="rv-voice-label">Speak Prompt</span>
+              </button>
+            </div>
+          </form>
+
+          <div class="rv-stats-grid" aria-label="Reviewer stats">
+            <div class="rv-stat"><span>Repos</span><strong id="rv-stat-repos">0</strong></div>
+            <div class="rv-stat"><span>Issues</span><strong id="rv-stat-issues">0</strong></div>
+            <div class="rv-stat"><span>Open PRs</span><strong id="rv-stat-prs">0</strong></div>
+            <div class="rv-stat"><span>Mode</span><strong id="rv-stat-mode">Ready</strong></div>
+          </div>
+        </div>
+
+        <div class="surface-card rv-card rise rise-2">
+          <div class="rv-head">
+            <div>
+              <h3>Suggested Issues (Max 3)</h3>
+              <p class="rv-sub">Review and approve sequentially — one issue at a time.</p>
+            </div>
+            <span id="rv-analysis-meta" class="meta-pill">No analysis yet</span>
+          </div>
+          <div id="rv-issues-list" class="rv-list">
+            <p class="rv-sub">Click <strong>Run Demo</strong> or analyze a public repo URL above to get grouped suggestions.</p>
+          </div>
+        </div>
+
+        <div class="surface-card rv-card rise rise-3">
+          <div class="rv-head">
+            <div>
+              <h3>Pull Requests &amp; AI Review</h3>
+              <p class="rv-sub">Detect contributor PRs, inspect risk checks, and control every merge.</p>
+            </div>
+            <button id="btn-rv-refresh-prs" class="btn-secondary sm" type="button">Check PRs</button>
+          </div>
+          <div id="rv-prs-list" class="rv-list">
+            <p class="rv-sub">Click <strong>Check PRs</strong> or analyze a repo to inspect open pull requests.</p>
+          </div>
+          <div id="rv-review-box" class="rv-review-box panel-reveal" hidden></div>
+        </div>
+
+        <div class="surface-card rv-card rise rise-4">
+          <div class="rv-head">
+            <h3>Recent Activity</h3>
+            <button id="btn-rv-clear-history" class="text-btn" type="button">Clear</button>
+          </div>
+          <div id="rv-history-list" class="rv-list">
+            <p class="rv-sub">Your submitted repos, alerts, and review events appear here.</p>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- ================================================================
@@ -326,12 +508,21 @@
           <div class="numbered-row">
             <span class="row-num">04</span>
             <div class="row-info">
+              <span class="row-title"><span class="tiny-dot dot-slate" aria-hidden="true"></span> Review public repos &amp; connect alerts</span>
+              <span class="row-desc">Open <strong>Reviewer</strong> to scan any public GitHub repo (up to <strong>3 grouped issues</strong>, read-only by default) and review/merge contributor PRs with your approval. Click <strong>Connect Alerts</strong> inside Reviewer to link <strong>Telegram (@erroviabot)</strong> in 1 click or paste a <strong>Discord webhook URL</strong>.</span>
+            </div>
+          </div>
+
+          <div class="numbered-row">
+            <span class="row-num">05</span>
+            <div class="row-info">
               <span class="row-title"><span class="tiny-dot dot-sage" aria-hidden="true"></span> Try it safely right now</span>
-              <span class="row-desc">Trigger a harmless practice crash in the Practice Shop or load a sample bug directly inside the App.</span>
+              <span class="row-desc">Use the right-side <strong>Demo</strong> button for a 1-click test without pasting links, or load a sample bug directly inside the App.</span>
               <div class="row-actions guide-actions">
                 <button class="btn-primary sm" type="button" data-page-target="workspace">Open App →</button>
-                <button id="btn-guide-tour" class="btn-secondary sm" type="button">Start Interactive Tour</button>
-                <a href="/demo-store/" class="btn-secondary sm" target="_blank" rel="noopener noreferrer">Practice Shop ↗</a>
+                <button id="btn-guide-reviewer" class="btn-secondary sm" type="button">Open Repo Reviewer</button>
+                <button class="btn-secondary sm" type="button" data-open-demo="1">Try Demo ↗</button>
+                <button id="btn-guide-tour" class="btn-secondary sm" type="button">Replay Tour</button>
                 <button id="btn-try-checkout" class="chip-btn" type="button">Load Checkout Bug</button>
                 <button id="btn-keyterms-toggle" class="chip-btn" type="button" aria-pressed="true">Word Boost: ON</button>
               </div>
@@ -350,7 +541,7 @@
     <div id="tour-spotlight" class="tour-spotlight" aria-hidden="true"></div>
     <div id="tour-card" class="tour-card">
       <div class="tour-head">
-        <span id="tour-step-label" class="tour-step-label">Step 1 of 6</span>
+        <span id="tour-step-label" class="tour-step-label">Step 1 of 8</span>
         <button id="btn-tour-skip" class="text-btn" type="button">Skip tour</button>
       </div>
       <h3 id="tour-title" class="tour-title">Welcome to Errovia</h3>

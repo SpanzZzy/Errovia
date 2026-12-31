@@ -33,17 +33,12 @@ export default async function handler(req, res) {
       output_style
     } = body;
 
-    // Require audio_base64 when calling live Gnani STT; still enforce 4 MB limit.
+    // Require audio_base64 — never fabricate a fake hardcoded transcript.
     if (!audio_base64) {
-      if (!process.env.GNANI_API_KEY) {
-        return res.status(200).json({
-          transcript: "Yes, draft a PR and notify the team.",
-          detected_language: language_hint || "en-IN",
-          provider_used: "stub-no-key"
-        });
-      }
-      return res.status(400).json({
-        error: "audio_base64 is required for live speech-to-text."
+      return res.status(process.env.GNANI_API_KEY ? 400 : 503).json({
+        error: process.env.GNANI_API_KEY
+          ? "audio_base64 is required for live speech-to-text."
+          : "GNANI_API_KEY is not configured on this environment."
       });
     }
 
