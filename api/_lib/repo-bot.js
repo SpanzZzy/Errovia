@@ -126,9 +126,18 @@ export async function getRepoAccess(owner, repo) {
     const err = new Error(
       metaRes.status === 404
         ? "Public repository not found (only public GitHub repos are supported)."
-        : `GitHub API error (HTTP ${metaRes.status}).`
+        : metaRes.status === 429 || metaRes.status === 403
+          ? `GitHub API rate limit or access denied (HTTP ${metaRes.status}). Please retry shortly.`
+          : `GitHub API error (HTTP ${metaRes.status}).`
     );
-    err.status = metaRes.status === 404 ? 404 : 502;
+    err.status =
+      metaRes.status === 404
+        ? 404
+        : metaRes.status === 429
+          ? 429
+          : metaRes.status === 403
+            ? 403
+            : 502;
     throw err;
   }
   const repoMeta = metaRes.data;
