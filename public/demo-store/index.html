@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DemoShop Checkout — On-Call Co-Pilot Simulator</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f17;
+      --card: #121826;
+      --border: #243047;
+      --text: #e6edf7;
+      --muted: #93a3bc;
+      --accent: #38bdf8;
+      --danger: #f43f5e;
+      --danger-hover: #e11d48;
+      --warn: #f59e0b;
+      --ok: #10b981;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #13203a 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px 16px 48px;
+    }
+
+    .container {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid #334155;
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--accent);
+    }
+
+    h1 {
+      margin: 6px 0 4px;
+      font-size: 26px;
+      line-height: 1.2;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 16px;
+      color: #f8fafc;
+    }
+
+    .item-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 14px;
+    }
+
+    .item-row:last-child {
+      border-bottom: none;
+      font-weight: 700;
+      font-size: 15px;
+    }
+
+    .field {
+      margin-top: 14px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0d1320;
+      color: var(--text);
+      font-size: 14px;
+    }
+
+    input[type="text"]:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .hint {
+      margin: 6px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 18px;
+    }
+
+    @media (max-width: 600px) {
+      .actions { grid-template-columns: 1fr; }
+    }
+
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.08s ease, opacity 0.15s ease, background 0.15s ease;
+    }
+
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-hero {
+      background: var(--danger);
+      color: #fff;
+    }
+
+    .btn-hero:hover:not(:disabled) {
+      background: var(--danger-hover);
+    }
+
+    .btn-backup {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+
+    .btn-backup:hover:not(:disabled) {
+      background: rgba(245, 158, 11, 0.25);
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--danger); }
+    .dot.warn { background: var(--warn); }
+
+    pre {
+      margin: 0;
+      background: #070a10;
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #cbd5e1;
+      max-height: 280px;
+    }
+
+    .nav-link {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .nav-link:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div>
+        <span class="badge">Simulated Victim Storefront · demo-shop-victim</span>
+        <h1>DemoShop Checkout</h1>
+        <p class="subtitle">
+          Triggers real production crash payloads to <code>POST /api/webhook-crash</code> for On-Call Co-Pilot.
+        </p>
+      </div>
+      <a class="nav-link" href="/">&larr; Back to Dashboard</a>
+    </header>
+
+    <section class="card">
+      <h2>Cart Summary</h2>
+      <div class="item-row">
+        <span>Pro Developer Hoodie (Size L)</span>
+        <span>&#8377;1,899</span>
+      </div>
+      <div class="item-row">
+        <span>Mechanical Keycap Set</span>
+        <span>&#8377;600</span>
+      </div>
+      <div class="item-row">
+        <span>Total Payable</span>
+        <span>&#8377;2,499</span>
+      </div>
+
+      <div class="field">
+        <label for="coupon-input">Promo Coupon Code (optional)</label>
+        <input
+          id="coupon-input"
+          type="text"
+          placeholder="Leave blank to trigger coupon: null crash at payment.js:42"
+          autocomplete="off"
+        />
+        <p class="hint">
+          Leaving this empty sends <code>coupon: null</code>, reproducing the planted Hero bug in <code>src/payment.js:42</code>.
+        </p>
+      </div>
+
+      <div class="actions">
+        <button id="btn-hero-crash" class="btn-hero" type="button">
+          Complete Checkout (Trigger payment.js:42)
+        </button>
+        <button id="btn-backup-crash" class="btn-backup" type="button">
+          Confirm Order Email (Trigger orders.js:27)
+        </button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Webhook Crash Log</h2>
+      <div class="status">
+        <span id="status-dot" class="dot"></span>
+        <span id="status-text">Idle — click a button above to send a crash webhook.</span>
+      </div>
+      <pre id="response-log">Waiting for checkout attempt...</pre>
+    </section>
+  </main>
+
+  <script type="module" src="./store.js"></script>
+</body>
+</html>

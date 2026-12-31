@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>On-Call Co-Pilot — Incident Console</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Main application shell (Person A — branch: frontend.ui) -->
+  <div class="app-shell">
+    <!-- Top Ops Header -->
+    <header class="topbar" role="banner">
+      <div class="brand-group">
+        <img src="assets/logo.svg" alt="" class="brand-logo" width="38" height="38" />
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1 class="brand-title">On-Call Co-Pilot</h1>
+            <span class="badge badge-branch" title="Active frontend branch">frontend.ui</span>
+          </div>
+          <p class="brand-subtitle">1-Click Bug Triager &amp; Hands-Free Incident Assistant</p>
+        </div>
+      </div>
+
+      <!-- Live Pipeline Status Pills -->
+      <nav class="status-pipeline" aria-label="Incident pipeline status">
+        <span class="status-pill" data-stage="trace_received">
+          <span class="pill-dot"></span>Trace Received
+        </span>
+        <span class="status-pill" data-stage="analysing_commit">
+          <span class="pill-dot"></span>Analysing Commit
+        </span>
+        <span class="status-pill" data-stage="listening">
+          <span class="pill-dot"></span>Listening
+        </span>
+        <span class="status-pill" data-stage="drafting_pr">
+          <span class="pill-dot"></span>Drafting PR
+        </span>
+        <span class="status-pill" data-stage="speaking">
+          <span class="pill-dot"></span>Speaking
+        </span>
+      </nav>
+
+      <!-- Header Controls -->
+      <div class="topbar-actions">
+        <span id="storage-pill" class="badge badge-storage" title="Incident storage source">
+          Syncing…
+        </span>
+        <button
+          id="btn-arm-mode"
+          class="btn btn-arm"
+          type="button"
+          aria-pressed="false"
+          title="Unlock browser autoplay so incoming crashes are spoken aloud"
+        >
+          <span class="arm-indicator" aria-hidden="true"></span>
+          <span id="arm-label">Arm On-Call Mode</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Two-Column Workspace -->
+    <main class="workspace" id="main-content">
+      <!-- Left Rail: Incident Feed + Manual Stack-Trace Paste Box -->
+      <aside class="sidebar" aria-label="Incidents and crash input">
+        <!-- Incident Feed Card -->
+        <section class="panel feed-panel" aria-labelledby="feed-heading">
+          <div class="panel-header">
+            <div class="panel-title-wrap">
+              <h2 id="feed-heading" class="panel-title">Incident Feed</h2>
+              <span id="incident-count" class="count-chip">0</span>
+            </div>
+            <div class="panel-tools">
+              <button
+                id="btn-refresh"
+                class="btn btn-ghost btn-xs"
+                type="button"
+                title="Refresh incidents from /api/incidents"
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <div class="feed-filters" role="tablist" aria-label="Filter incidents">
+            <button class="filter-tab is-active" data-filter="all" role="tab" aria-selected="true" type="button">All</button>
+            <button class="filter-tab" data-filter="open" role="tab" aria-selected="false" type="button">Open</button>
+            <button class="filter-tab" data-filter="pr_drafted" role="tab" aria-selected="false" type="button">PR Drafted</button>
+          </div>
+
+          <div id="incident-feed" class="incident-feed" role="list" aria-live="polite">
+            <div class="empty-state">
+              <p class="empty-title">No incidents yet</p>
+              <p class="empty-copy">Paste a stack trace below or trigger a crash from <code>/demo-store/</code>.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Manual Stack-Trace Paste Box -->
+        <section class="panel paste-panel" aria-labelledby="paste-heading">
+          <div class="panel-header">
+            <h2 id="paste-heading" class="panel-title">Manual Stack-Trace Paste</h2>
+            <div class="sample-buttons" aria-label="Fill sample crash">
+              <button id="btn-sample-payment" class="btn btn-ghost btn-xs" type="button">payment.js:42</button>
+              <button id="btn-sample-orders" class="btn btn-ghost btn-xs" type="button">orders.js:27</button>
+            </div>
+          </div>
+
+          <form id="paste-form" class="paste-form" novalidate>
+            <div class="form-row">
+              <label class="field">
+                <span class="field-label">Service</span>
+                <input
+                  id="input-service"
+                  name="service"
+                  type="text"
+                  placeholder="demo-shop-victim"
+                  value="demo-shop-victim"
+                  autocomplete="off"
+                />
+              </label>
+              <label class="field">
+                <span class="field-label">Commit SHA</span>
+                <input
+                  id="input-commit"
+                  name="commit_sha"
+                  type="text"
+                  placeholder="a1b2c3d"
+                  value="a1b2c3d"
+                  autocomplete="off"
+                />
+              </label>
+            </div>
+
+            <label class="field">
+              <span class="field-label">Error Message</span>
+              <input
+                id="input-error"
+                name="error_message"
+                type="text"
+                placeholder="TypeError: Cannot read properties of null (reading 'discountPercent')"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="field">
+              <span class="field-label">Stack Trace</span>
+              <textarea
+                id="input-trace"
+                name="stack_trace"
+                rows="4"
+                placeholder="Paste a Node/JS stack trace here…"
+              ></textarea>
+            </label>
+
+            <div class="form-actions">
+              <button id="btn-submit-trace" class="btn btn-primary" type="submit">
+                Analyze Stack Trace
+              </button>
+              <button id="btn-clear-trace" class="btn btn-ghost" type="button">
+                Clear
+              </button>
+            </div>
+          </form>
+        </section>
+      </aside>
+
+      <!-- Main Column: Active Incident Detail, Diff Viewer & Voice Console -->
+      <section class="detail-column" aria-label="Incident details and voice controls">
+        <!-- Audio Briefing Bar -->
+        <section class="panel briefing-bar" aria-label="Voice briefing player">
+          <div class="briefing-left">
+            <div class="voice-orb" id="voice-orb" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="briefing-copy">
+              <div class="briefing-label-row">
+                <span class="briefing-title">Co-Pilot Briefing</span>
+                <span id="tts-provider-badge" class="badge badge-subtle">Idle</span>
+              </div>
+              <p id="briefing-text" class="briefing-text">
+                Click <strong>Arm On-Call Mode</strong> to unlock automatic spoken alerts for incoming crashes.
+              </p>
+            </div>
+          </div>
+          <div class="briefing-actions">
+            <button id="btn-replay-audio" class="btn btn-secondary btn-sm" type="button" disabled>
+              Replay
+            </button>
+            <button id="btn-stop-audio" class="btn btn-ghost btn-sm" type="button" hidden>
+              Stop
+            </button>
+          </div>
+        </section>
+
+        <!-- Active Incident & Diff Viewer -->
+        <section class="panel detail-panel" aria-labelledby="detail-heading">
+          <div id="detail-empty" class="detail-empty">
+            <img src="assets/logo.svg" alt="" width="48" height="48" class="detail-empty-logo" />
+            <h2 id="detail-heading">Select or paste an incident</h2>
+            <p>Incoming crashes from <code>/demo-store/</code> or the paste box will appear here with the exact file:line, root cause, unified diff, and 1-click PR draft.</p>
+          </div>
+
+          <div id="detail-content" class="detail-content" hidden>
+            <div class="detail-header">
+              <div class="detail-heading-block">
+                <div class="detail-badges">
+                  <span id="detail-severity" class="badge badge-sev-high">high</span>
+                  <span id="detail-status" class="badge badge-status-open">open</span>
+                  <span id="detail-occurrences" class="badge badge-subtle">×1</span>
+                  <span id="detail-duplicate" class="badge badge-warn" hidden>duplicate</span>
+                </div>
+                <h2 id="detail-location" class="detail-location">src/payment.js:42</h2>
+                <p id="detail-meta" class="detail-meta">
+                  <span id="detail-service">checkout-api</span>
+                  <span class="meta-sep">•</span>
+                  <span>commit <code id="detail-commit">a1b2c3d</code></span>
+                  <span class="meta-sep">•</span>
+                  <code id="detail-id">inc_stub_payment_42</code>
+                </p>
+              </div>
+
+              <div class="detail-cta">
+                <button id="btn-draft-pr" class="btn btn-success" type="button">
+                  Draft PR &amp; Notify
+                </button>
+                <a
+                  id="detail-pr-link"
+                  class="btn btn-pr-link"
+                  href="#"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  hidden
+                >
+                  Open PR ↗
+                </a>
+                <span id="detail-team-ping" class="badge badge-ping" hidden>
+                  Team notified
+                </span>
+              </div>
+            </div>
+
+            <!-- Root Cause Explanation -->
+            <div class="cause-box">
+              <div class="cause-label">Root Cause Summary</div>
+              <p id="detail-root-cause" class="cause-text">—</p>
+            </div>
+
+            <!-- Unified Diff Viewer -->
+            <div class="diff-card">
+              <div class="diff-toolbar">
+                <div class="diff-file-title">
+                  <span class="diff-tag">UNIFIED DIFF</span>
+                  <code id="diff-filename">src/payment.js</code>
+                </div>
+                <button id="btn-copy-diff" class="btn btn-ghost btn-xs" type="button">
+                  Copy Diff
+                </button>
+              </div>
+              <pre id="diff-viewer" class="diff-viewer" aria-label="Unified code diff"></pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- Push-to-Talk Voice Control Dock -->
+        <section class="panel voice-dock" aria-labelledby="voice-heading">
+          <div class="voice-dock-top">
+            <div class="voice-heading-group">
+              <h2 id="voice-heading" class="panel-title">Hands-Free Voice Command</h2>
+              <span class="voice-hint">Hold button or <kbd>Space</kbd> • Max 30s (&lt;4 MB)</span>
+            </div>
+
+            <div class="lang-toggle" role="group" aria-label="Voice language hint">
+              <button class="lang-btn is-active" data-lang="en-IN" type="button" aria-pressed="true">EN</button>
+              <button class="lang-btn" data-lang="hi-IN" type="button" aria-pressed="false">Hinglish</button>
+            </div>
+          </div>
+
+          <div class="voice-main-row">
+            <button
+              id="btn-ptt"
+              class="btn-ptt"
+              type="button"
+              aria-pressed="false"
+              aria-label="Hold to talk"
+            >
+              <span class="ptt-ring" aria-hidden="true"></span>
+              <span class="ptt-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" x2="12" y1="19" y2="22" />
+                </svg>
+              </span>
+              <span class="ptt-copy">
+                <strong id="ptt-title">Hold to Talk</strong>
+                <small id="ptt-timer">Ready • Try “Draft the PR” or “Haan PR draft kar do”</small>
+              </span>
+            </button>
+
+            <div class="transcript-box" aria-live="polite">
+              <div class="transcript-header">
+                <span>Live Transcript</span>
+                <span id="intent-badge" class="badge badge-subtle">No command</span>
+              </div>
+              <p id="transcript-text" class="transcript-text">
+                Your spoken command and routed action will appear here.
+              </p>
+            </div>
+          </div>
+
+          <!-- Stage-Proof Quick-Action Chips -->
+          <div class="quick-chips" role="group" aria-label="Quick incident actions">
+            <span class="chips-label">Quick actions:</span>
+            <button id="chip-draft-notify" class="chip chip-primary" type="button" data-action="draft_pr_and_notify">
+              Draft PR &amp; Notify
+            </button>
+            <button id="chip-explain" class="chip" type="button" data-action="read_diff">
+              Explain Fix
+            </button>
+            <button id="chip-dismiss" class="chip chip-muted" type="button" data-action="dismiss">
+              Dismiss
+            </button>
+            <span class="shortcuts-note">Shortcuts: <kbd>Space</kbd> Talk • <kbd>R</kbd> Replay • <kbd>Esc</kbd> Clear alert</span>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <!-- Hidden reusable audio element unlocked by Arm On-Call Mode -->
+    <audio id="tts-audio" preload="auto" hidden></audio>
+  </div>
+
+  <!-- Non-blocking toast alerts -->
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>
