@@ -318,6 +318,7 @@ function saveStateToStorage() {
       incidents: state.incidents,
       selectedId: state.selectedId,
       languageHint: state.languageHint,
+      useKeyterms: state.useKeyterms,
       updatedAt: Date.now(),
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -340,6 +341,9 @@ function loadStateFromStorage() {
       typeof parsed.selectedId === "string" ? parsed.selectedId : null;
     if (parsed.languageHint === "hi-IN" || parsed.languageHint === "en-IN") {
       state.languageHint = parsed.languageHint;
+    }
+    if (typeof parsed.useKeyterms === "boolean") {
+      state.useKeyterms = parsed.useKeyterms;
     }
     state.incidents.forEach((inc) => state.seenIds.add(inc.incident_id));
     return state.incidents.length > 0;
@@ -1010,6 +1014,27 @@ function setLanguageHint(lang) {
   saveStateToStorage();
 }
 
+function setKeytermsEnabled(enabled) {
+  state.useKeyterms = Boolean(enabled);
+  if (dom.btnKeytermsToggle) {
+    dom.btnKeytermsToggle.classList.toggle("is-on", state.useKeyterms);
+    dom.btnKeytermsToggle.setAttribute("aria-pressed", String(state.useKeyterms));
+    dom.btnKeytermsToggle.textContent = state.useKeyterms ? "Keyterms: ON" : "Keyterms: OFF";
+  }
+  saveStateToStorage();
+}
+
+function setSttProviderBadge(provider) {
+  state.lastSttProvider = String(provider || "").trim();
+  if (!dom.sttProviderBadge) return;
+  if (!state.lastSttProvider) {
+    dom.sttProviderBadge.hidden = true;
+    return;
+  }
+  dom.sttProviderBadge.textContent = state.lastSttProvider;
+  dom.sttProviderBadge.hidden = false;
+}
+
 function setIntentDisplay(transcript, actionLabel = "No command") {
   dom.transcriptText.textContent = transcript || "Your spoken command and routed action will appear here.";
   dom.intentBadge.textContent = actionLabel;
@@ -1099,9 +1124,13 @@ async function processRecordedAudio(audioBlob, mimeType) {
         audio_base64: audioBase64,
         mime_type: mimeType || "audio/webm",
         language_hint: state.languageHint,
-        keyterms: DEFAULT_KEYTERMS,
+        keyterms: state.useKeyterms ? DEFAULT_KEYTERMS : false,
       }),
     });
+
+    if (stt.provider_used) {
+      setSttProviderBadge(stt.provider_used);
+    }
 
     const transcript = String(stt.transcript || "").trim();
     if (!transcript) {
@@ -1503,7 +1532,7 @@ async function draftPrForSelected({ action = "draft_pr", notifyTeam = true } = {
       showToast(
         updated.team_notified
           ? `Team alerted${updated.notify_channel ? ` on ${updated.notify_channel}` : ""}.`
-          : "No team webhook configured yet (TEAM_WEBHOOK_URL).",
+          : "No team webhook configured on the server yet.",
         updated.team_notified ? "success" : "warn"
       );
     } else {
@@ -1519,7 +1548,7 @@ async function draftPrForSelected({ action = "draft_pr", notifyTeam = true } = {
     setPipelineStage("drafting_pr", "error");
     if (err.status === 503) {
       showToast(
-        "GitHub not configured on server (check GITHUB_TOKEN & DEMO_REPO_OWNER in Vercel).",
+        "GitHub is not configured on the server yet. Check Vercel environment settings.",
         "error",
         6500
       );
@@ -1587,6 +1616,17 @@ function bindCoreEvents() {
   for (const btn of dom.langButtons) {
     btn.addEventListener("click", () => setLanguageHint(btn.dataset.lang));
   }
+
+  dom.btnKeytermsToggle.addEventListener("click", () => {
+    setKeytermsEnabled(!state.useKeyterms);
+    showToast(
+      state.useKeyterms
+        ? "STT domain keyterms enabled for Prisma v3.0."
+        : "STT domain keyterms disabled (testing raw accuracy).",
+      "info",
+      2400
+    );
+  });
 
   dom.btnPtt.addEventListener("pointerdown", (event) => {
     event.preventDefault();
@@ -1670,6 +1710,7 @@ function initDashboard() {
 
   bindCoreEvents();
   setLanguageHint(state.languageHint);
+  setKeytermsEnabled(state.useKeyterms);
   renderAll();
   setPipelineStage("trace_received", "done");
 
