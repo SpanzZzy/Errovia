@@ -85,3 +85,9 @@ node --check public/main.js public/review.js public/wav-recorder.js
 4. **Live Voice Stack (Gnani AI):** **Prisma v3.0** STT (16 kHz PCM WAV, Brave-safe), **Evon v3.5** intent (`reasoning_effort: "none"`), **Timbre v3.0** TTS (`"Shivani"`).
 5. **Safety & UX:** Never auto-merges; explicit approval gates (`403`), SSRF guards (`400`), `@erroviabot` 1-click Telegram + Discord webhooks, and cookie-backed **Sync PIN** (no login wall).
 6. **Live Demo & Impact:** [errovia.vercel.app](https://errovia.vercel.app/) + separate victim repo [demo-shop-victim](https://github.com/demo-dal-bot/demo-shop-victim) (12 open issues, DropMart storefront).
+
+## Post-Hackathon Security Checklist
+
+- [ ] Revoke/rotate the fine-grained `demo-dal-bot` PAT (`GITHUB_TOKEN`) after judging.
+- [ ] Double-check backup demo video & screenshots contain no API keys, bot tokens, or webhook URLs.
+- [ ] Keep `demo-shop-victim` reset tag `v1-broken-demo` intact (do **not** hard-reset over `shop/`).
