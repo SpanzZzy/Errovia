@@ -91,3 +91,9 @@ node --check public/main.js public/review.js public/wav-recorder.js
 - [ ] Revoke/rotate the fine-grained `demo-dal-bot` PAT (`GITHUB_TOKEN`) after judging.
 - [ ] Double-check backup demo video & screenshots contain no API keys, bot tokens, or webhook URLs.
 - [ ] Keep `demo-shop-victim` reset tag `v1-broken-demo` intact (do **not** hard-reset over `shop/`).
+
+## Built By
+
+- **Spandan Kothalkar (`@SpanzZzy`)** — Frontend, UX, Repo Reviewer UI, Victim Repo & Release Lead
+- **Shubham Ingole (`@shubh4253`)** — Backend APIs, GitHub Automation, Alerts, Sync PIN & Voice Hardening
+- **Pragati (`@tpragati515-oss`)** — Sprint 0–2 Gnani AI Voice Engine Foundation & Demo Assets
