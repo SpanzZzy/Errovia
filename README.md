@@ -68,4 +68,11 @@ node --check public/main.js public/review.js public/wav-recorder.js
 - [x] Quiet-mic RMS detection in `public/wav-recorder.js` + friendly `429` / `415` / `503` / timeout messages
 - [x] Narrow-phone (`360–440px`) tap targets (`>=40px`), toast safe-area insets, and dark-mode Reviewer contrast
 - [x] Live read-only / guard backend matrix (`12/12` passed on `https://errovia.vercel.app`)
-- [ ] Pre-demo manual pass: hard-refresh on Brave + Chrome/Safari + mobile hotspot, confirm one-time 8-step tour & Delete buttons
+- [x] Target victim repo (`demo-dal-bot/demo-shop-victim`) verified clean for judging (**12 open issues**, **0 open PRs**)
+
+## 90-Second Live Demo Flow
+
+1. **0:00–0:15 — Problem & Landing:** Open [errovia.vercel.app](https://errovia.vercel.app/), toggle Light/Dark mode, click **Get Started** to show the calm workspace.
+2. **0:15–0:40 — Incidents (Voice):** Select the checkout crash (`src/payment.js:42`), tap **Explain simply** (**Gnani Timbre v3.0** speaks), then hold **Hold to Talk** (16 kHz WAV → **Prisma v3.0** → **Evon v3.5**) and say *"Draft the PR and notify the team"*.
+3. **0:40–1:10 — Repo Reviewer (Demo-Dull-Bot):** Switch to **Repo Reviewer**, tap the right-side **Demo** button → scans `demo-shop-victim` and returns **max 3 grouped issues**. Show sequential 1-by-1 approval + PR review controls.
+4. **1:10–1:30 — Alerts & Sync PIN:** Open **Connect Alerts** (**`@erroviabot`** 1-click Telegram + Discord webhook) and **PIN** panel (cross-device continuity with zero login wall).
