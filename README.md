@@ -76,3 +76,12 @@ node --check public/main.js public/review.js public/wav-recorder.js
 2. **0:15–0:40 — Incidents (Voice):** Select the checkout crash (`src/payment.js:42`), tap **Explain simply** (**Gnani Timbre v3.0** speaks), then hold **Hold to Talk** (16 kHz WAV → **Prisma v3.0** → **Evon v3.5**) and say *"Draft the PR and notify the team"*.
 3. **0:40–1:10 — Repo Reviewer (Demo-Dull-Bot):** Switch to **Repo Reviewer**, tap the right-side **Demo** button → scans `demo-shop-victim` and returns **max 3 grouped issues**. Show sequential 1-by-1 approval + PR review controls.
 4. **1:10–1:30 — Alerts & Sync PIN:** Open **Connect Alerts** (**`@erroviabot`** 1-click Telegram + Discord webhook) and **PIN** panel (cross-device continuity with zero login wall).
+
+## 6-Slide Pitch Deck Outline
+
+1. **Title & Hook:** *Errovia* — fix production crashes and review public repos hands-free in English or Hinglish.
+2. **The Problem:** Small teams (2–5 devs) waste critical minutes bouncing between noisy logs, commits, and PRs — especially away from their laptop.
+3. **The Solution:** One zero-build console combining **On-Call Co-Pilot** (crash → root cause → reviewable draft PR) and **Demo-Dull-Bot** (public repo → max 3 grouped issues → PR review).
+4. **Live Voice Stack (Gnani AI):** **Prisma v3.0** STT (16 kHz PCM WAV, Brave-safe), **Evon v3.5** intent (`reasoning_effort: "none"`), **Timbre v3.0** TTS (`"Shivani"`).
+5. **Safety & UX:** Never auto-merges; explicit approval gates (`403`), SSRF guards (`400`), `@erroviabot` 1-click Telegram + Discord webhooks, and cookie-backed **Sync PIN** (no login wall).
+6. **Live Demo & Impact:** [errovia.vercel.app](https://errovia.vercel.app/) + separate victim repo [demo-shop-victim](https://github.com/demo-dal-bot/demo-shop-victim) (12 open issues, DropMart storefront).
