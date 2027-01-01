@@ -54,11 +54,9 @@
 ## 5. Current Sprint Status & Remaining Plan
 
 * **Sprint 0–2:** ✅ Done (repos, UI, GitHub Issues/PRs, Prisma v3.0 STT).
-* **Sprint 3 (core live on `main`, final hardening → Person B):** Live Evon v3.5, Timbre v3.0, unified `Incidents` + `Repo Reviewer`, Telegram (`@erroviabot`) + Discord alerts, Sync PIN, WAV recorder (`PR #12` merged @ `254c9fd`).
-  * *Remaining (Person B):* Update `.env.example`, persist `branch_name` / `team_notified` / `notify_channel` in GitHub Issue metadata, add `test_telegram` ping, smoke-test live Evon v3.5 + Timbre v3.0 (`en-IN` & `hi-IN`) + investigate Prisma v3.0 `429` with keyterms ON.
-* **Sprint 4 (split Person A & B):**
-  * *Person B:* Rate-limit & validation hardening, GitHub `403`/`429` handling in `repo-bot.js`, cold-start persistence notes/optional KV for Sync PIN & Telegram links, verify Vercel **Production + Preview** env vars, voice fallback hardening matrix (`>4 MB` → `413`, no-key `503`).
-  * *Person A:* Update `README.md` (`TEAM_WEBHOOK_URL` mismatch, unified UI, WAV/Brave fix, `@erroviabot`, Sync PIN), noisy-room + mobile hotspot test on `https://errovia.vercel.app/` (phone + Brave + Chrome/Safari), verify one-time 8-step tour & Delete buttons, test deployed DropMart (`demo-shop-victim`) on Vercel.
-* **Sprint 5 (Hr 19–24 — Code Freeze at Hr 21):**
-  * *Person B:* Freeze compliance, full live API smoke test matrix, confirm zero committed secrets, remind team to rotate `demo-dal-bot` PAT after submission.
-  * *Person A:* Merge final PRs, record uncut 60–90s backup demo video (with system audio) from live Vercel URL, build 6-slide pitch deck, run 2 timed rehearsals, verify `demo-shop-victim` is clean for judges (do NOT wipe `shop/`).
+* **Sprint 3:** ✅ Done (PR #14 merged — `.env.example`, GitHub Issue alert metadata persistence, `test_telegram`, `429` retry, live voice smoke tests passed).
+* **Sprint 4:** ✅ Done (PR #15 & PR #16 merged — optional Upstash/Vercel KV hook, numeric `403`/`429`, `12/12` live API guard matrix, updated `README.md`, `test_telegram` button, RMS quiet-clip check, mobile polish).
+* **Sprint 5 (Active — Code Freeze):**
+  * `demo-dal-bot/demo-shop-victim` verified clean for judging: **12 open issues** (`#1`, `#2`, `#4`–`#13`), **0 open PRs** (do **NOT** run `git reset --hard v1-broken-demo` without backing up `shop/`).
+  * *Person B:* ✅ Complete (no further commits planned unless a critical bug hits).
+  * *Person A:* Finalize 6-slide pitch deck outline, 90s demo video / rehearsals, Open Graph meta polish, and revoke/rotate the `demo-dal-bot` PAT after submission.
