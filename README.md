@@ -96,4 +96,4 @@ node --check public/main.js public/review.js public/wav-recorder.js
 
 - **Spandan Kothalkar (`@SpanzZzy`)** — Frontend, UX, Repo Reviewer UI, Victim Repo & Release Lead
 - **Shubham Ingole (`@shubh4253`)** — Backend APIs, GitHub Automation, Alerts, Sync PIN & Voice Hardening
-- **Pragati (`@tpragati515-oss`)** — Sprint 0–2 Gnani AI Voice Engine Foundation & Demo Assets
+- **Pragati (`@tpragati515-oss`)** — Gnani AI Voice Engine Foundation & Demo Assets
